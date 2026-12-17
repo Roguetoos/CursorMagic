@@ -1,4 +1,4 @@
-"""CursorBox 离屏界面流程测试（mock 系统调用，不会改真实指针/注册表）。
+"""CursorMagic 离屏界面流程测试（mock 系统调用，不会改真实指针/注册表）。
 
 运行：.venv\\Scripts\\python.exe tests\\test_offscreen.py
 """
@@ -17,8 +17,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import cursorbox.win32 as w  # noqa: E402
-from cursorbox import cursor_build  # noqa: E402
+import cursormagic.win32 as w  # noqa: E402
+from cursormagic import cursor_build  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 # 合成测试主题用的角色文件名（按 theme_pack 的文件名启发式可全部识别）
@@ -159,7 +159,7 @@ class FakeHider:
 
 def main() -> int:
     install_mocks()
-    import cursorbox.ui as ui
+    import cursormagic.ui as ui
 
     threads: list = []
 
@@ -181,8 +181,8 @@ def main() -> int:
     from PySide6.QtGui import QKeySequence
     from PySide6.QtWidgets import QApplication, QMessageBox
 
-    from cursorbox.engine import CursorEngine
-    from cursorbox.theme_pack import install_from_files
+    from cursormagic.engine import CursorEngine
+    from cursormagic.theme_pack import install_from_files
 
     app = QApplication.instance() or QApplication([])
 
@@ -392,9 +392,41 @@ def main() -> int:
             hidden.rename(missing_pack)
 
         # 默认统一文件夹路径（不改真实目录）
-        from cursorbox.engine import default_packs_dir
+        from cursormagic.engine import default_packs_dir
         dp = default_packs_dir()
-        ok(dp.name == "主题包" and dp.parent.name == "CursorBox", "default packs dir is 文档\\CursorBox\\主题包", str(dp))
+        ok(dp.name == "主题包" and dp.parent.name == "CursorMagic", "default packs dir is 文档\\CursorMagic\\主题包", str(dp))
+
+        # 旧版 CursorBox 数据目录 / 主题包目录自动迁移到 CursorMagic
+        from cursormagic import engine as engmod
+        mig_root = Path(tmp) / "migrate"
+        old_home = mig_root / "Local" / "CursorBox"
+        (old_home / "themes" / "x").mkdir(parents=True)
+        (old_home / "config.json").write_text('{"hotkey":"Ctrl+Alt+H"}', encoding="utf-8")
+        (old_home / "themes" / "x" / "marker.txt").write_text("ok", encoding="utf-8")
+        saved_env = {k: os.environ.get(k) for k in (
+            "LOCALAPPDATA", "CURSORMAGIC_HOME", "CURSORBOX_HOME",
+            "CURSORMAGIC_PACKS_DIR", "CURSORBOX_PACKS_DIR")}
+        try:
+            os.environ["LOCALAPPDATA"] = str(mig_root / "Local")
+            for k in ("CURSORMAGIC_HOME", "CURSORBOX_HOME", "CURSORMAGIC_PACKS_DIR", "CURSORBOX_PACKS_DIR"):
+                os.environ.pop(k, None)
+            new_home = engmod.default_home()
+            ok(new_home == mig_root / "Local" / "CursorMagic" and not old_home.exists()
+               and (new_home / "themes" / "x" / "marker.txt").exists(),
+               "legacy home migrated to CursorMagic", str(new_home))
+            docs = mig_root / "Docs"
+            (docs / "CursorBox" / "主题包").mkdir(parents=True)
+            (docs / "CursorBox" / "主题包" / "p.zip").write_bytes(b"zip")
+            did = engmod.migrate_legacy_packs_dir(docs)
+            ok(did and (docs / "CursorMagic" / "主题包" / "p.zip").exists()
+               and not (docs / "CursorBox").exists(), "legacy packs dir migrated")
+            ok(engmod.migrate_legacy_packs_dir(docs) is False, "packs migration idempotent")
+        finally:
+            for k, v in saved_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
         # CursorHider 的恢复钩子：启用主题时先走 on_restore（原生大尺寸重换入）
         h = w.CursorHider(Path(tmp) / "hider_blank.cur")

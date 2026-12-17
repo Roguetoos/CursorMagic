@@ -1,4 +1,4 @@
-"""CursorBox 界面：主窗口 + 托盘 + 快捷键桥接 + 主题检测对话框（简约 · 比安奇绿）。"""
+"""CursorMagic 界面：主窗口 + 托盘 + 快捷键桥接 + 主题检测对话框（简约 · 比安奇绿）。"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -343,7 +343,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.engine = engine
         self.readonly_ui = readonly_ui
-        self.setWindowTitle(f"CursorBox V{__version__}")
+        self.setWindowTitle(f"CursorMagic V{__version__}")
         self.setWindowIcon(make_app_icon(64))
         self.resize(780, 720)
         self.setAcceptDrops(True)
@@ -411,7 +411,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(2)
-        t = QLabel("CursorBox")
+        t = QLabel("CursorMagic")
         t.setObjectName("title")
         st = QLabel("指针大小 · 主题 · 一键隐藏")
         st.setObjectName("subtitle")
@@ -522,7 +522,7 @@ class MainWindow(QMainWindow):
         self.btn_restore = QPushButton("还原初始")
         self.btn_restore.setObjectName("ghost")
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_restore.setToolTip("恢复到使用 CursorBox 之前的指针设置")
+        self.btn_restore.setToolTip("恢复到使用 CursorMagic 之前的指针设置")
         self.btn_restore.clicked.connect(self.on_restore)
         btns.addWidget(self.btn_apply)
         btns.addWidget(self.btn_import)
@@ -840,7 +840,7 @@ class MainWindow(QMainWindow):
             keep_note = f"\n主题包仍保留在主题包文件夹（{th['pack']}），之后可再次导入。"
         ret = QMessageBox.question(
             self, "删除主题",
-            f"从 CursorBox 删除「{name}」？\n\n只从主题库移除条目和尺寸缓存，不会删除主题包或系统文件。{keep_note}\n若它正在使用，会先还原初始指针。",
+            f"从 CursorMagic 删除「{name}」？\n\n只从主题库移除条目和尺寸缓存，不会删除主题包或系统文件。{keep_note}\n若它正在使用，会先还原初始指针。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1026,9 +1026,9 @@ class MainWindow(QMainWindow):
         if self.readonly_ui or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         tray = QSystemTrayIcon(make_app_icon(64), self)
-        tray.setToolTip(f"CursorBox V{__version__} · 鼠标指针工具箱")
+        tray.setToolTip(f"CursorMagic V{__version__} · 鼠标指针工具箱")
         menu = QMenu()
-        act_open = QAction("打开 CursorBox", self)
+        act_open = QAction("打开 CursorMagic", self)
         act_open.triggered.connect(self.show_window)
         self.act_hide = QAction("隐藏 / 恢复指针", self)
         self.act_hide.triggered.connect(self.toggle_hide)
@@ -1070,7 +1070,7 @@ class MainWindow(QMainWindow):
         if not self._tray_tip_shown:
             self._tray_tip_shown = True
             combo = self.engine.config.get("hotkey", "Ctrl+Alt+H").replace("+", " + ")
-            self.tray.showMessage("CursorBox 仍在托盘运行", f"按 {combo} 可随时隐藏指针；右键托盘图标可退出。",
+            self.tray.showMessage("CursorMagic 仍在托盘运行", f"按 {combo} 可随时隐藏指针；右键托盘图标可退出。",
                                   QSystemTrayIcon.MessageIcon.Information, 3000)
 
     def shutdown(self) -> None:

@@ -7,7 +7,7 @@ if not exist ".venv\Scripts\python.exe" (
   .venv\Scripts\python.exe -m pip install -r requirements.txt
 )
 
-.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name CursorBox --icon "%~dp0assets\app.ico" main.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed --name CursorMagic --icon "%~dp0assets\app.ico" main.py
 if errorlevel 1 exit /b 1
 echo.
-echo Built dist\CursorBox.exe
+echo Built dist\CursorMagic.exe

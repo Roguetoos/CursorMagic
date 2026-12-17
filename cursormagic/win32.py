@@ -140,7 +140,7 @@ def set_scheme_registration(scheme_name: str, paths: list[str]) -> None:
 
 
 def delete_scheme_registration(scheme_name: str) -> None:
-    """删除 CursorBox 登记过的方案项（若存在）。"""
+    """删除 CursorMagic 登记过的方案项（若存在）。"""
     if not scheme_name:
         return
     try:
@@ -370,7 +370,7 @@ class HotkeyThread(threading.Thread):
     """专用消息循环线程；空闲时阻塞在 GetMessage，零 CPU 占用。"""
 
     def __init__(self, combo: str, on_press):
-        super().__init__(daemon=True, name="CursorBoxHotkey")
+        super().__init__(daemon=True, name="CursorMagicHotkey")
         self.combo = combo
         self.on_press = on_press
         self.ready = threading.Event()

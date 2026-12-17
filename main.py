@@ -1,4 +1,4 @@
-"""CursorBox 入口：托盘应用；另带两个开发/验证用命令行模式。"""
+"""CursorMagic 入口：托盘应用；另带两个开发/验证用命令行模式。"""
 from __future__ import annotations
 
 import argparse
@@ -9,10 +9,10 @@ from pathlib import Path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="CursorBox", description="Windows 鼠标指针工具箱（自用版）")
-    parser.add_argument("--home", default=None, help="数据目录（默认 %LOCALAPPDATA%\\CursorBox）")
+    parser = argparse.ArgumentParser(prog="CursorMagic", description="Windows 鼠标指针工具箱（自用版）")
+    parser.add_argument("--home", default=None, help="数据目录（默认 %LOCALAPPDATA%\\CursorMagic）")
     parser.add_argument("--packs-dir", default=None,
-                        help="[开发] 统一主题包文件夹（默认 文档\\CursorBox\\主题包）")
+                        help="[开发] 统一主题包文件夹（默认 文档\\CursorMagic\\主题包）")
     parser.add_argument("--import-zip", nargs="+", metavar="ZIP", help="[命令行] 解析并安装主题包后退出，不改系统设置")
     parser.add_argument("--screenshot", metavar="PNG", help="[开发] 离屏渲染界面截图后退出")
     parser.add_argument("--theme", default=None, help="[开发] 截图时模拟选中的主题 id")
@@ -20,7 +20,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.import_zip:
-        from cursorbox.engine import CursorEngine
+        from cursormagic.engine import CursorEngine
         engine = CursorEngine(args.home, packs_dir=args.packs_dir)
         out = []
         for zp in args.import_zip:
@@ -39,11 +39,11 @@ def main() -> int:
     from PySide6.QtGui import QFont, QFontDatabase
     from PySide6.QtWidgets import QApplication
 
-    from cursorbox.engine import CursorEngine
-    from cursorbox.ui import QSS, MainWindow
+    from cursormagic.engine import CursorEngine
+    from cursormagic.ui import QSS, MainWindow
 
     app = QApplication(sys.argv)
-    app.setApplicationName("CursorBox")
+    app.setApplicationName("CursorMagic")
     app.setStyle("Fusion")
     if args.screenshot:
         for fp in (r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\msyhbd.ttc", r"C:\Windows\Fonts\simhei.ttf"):

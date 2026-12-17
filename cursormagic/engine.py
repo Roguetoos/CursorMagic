@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import winreg
 from pathlib import Path
 
@@ -15,19 +16,32 @@ SIZE_STEPS = [32 + 16 * i for i in range(15)]
 NATIVE_SIZES = [32, 48, 64, 80, 96, 128, 256]
 
 
+def _local_appdata() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local"))
+
+
+def legacy_home() -> Path:
+    """改名前的旧数据目录（CursorBox 时代）。"""
+    return _local_appdata() / "CursorBox"
+
+
 def default_home() -> Path:
-    env = os.environ.get("CURSORBOX_HOME")
+    env = os.environ.get("CURSORMAGIC_HOME") or os.environ.get("CURSORBOX_HOME")
     if env:
         return Path(env)
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(base) / "CursorBox"
+    new = _local_appdata() / "CursorMagic"
+    old = legacy_home()
+    if not new.exists() and old.exists():
+        # 首次以 CursorMagic 启动：把旧版 CursorBox 数据目录整体迁移过来
+        try:
+            shutil.move(str(old), str(new))
+        except OSError:
+            if old.exists():
+                return old
+    return new
 
 
-def default_packs_dir() -> Path:
-    """统一主题包文件夹：默认 文档\\CursorBox\\主题包（跟随系统“文档”位置，如 OneDrive 重定向）。"""
-    env = os.environ.get("CURSORBOX_PACKS_DIR")
-    if env:
-        return Path(env)
+def _documents_dir() -> Path:
     docs: Path | None = None
     try:
         with winreg.OpenKey(
@@ -42,7 +56,38 @@ def default_packs_dir() -> Path:
         docs = None
     if docs is None:
         docs = Path.home() / "Documents"
-    return docs / "CursorBox" / "主题包"
+    return docs
+
+
+def legacy_packs_dir() -> Path:
+    return _documents_dir() / "CursorBox" / "主题包"
+
+
+def default_packs_dir() -> Path:
+    """统一主题包文件夹：默认 文档\\CursorMagic\\主题包（跟随系统“文档”位置，如 OneDrive 重定向）。"""
+    env = os.environ.get("CURSORMAGIC_PACKS_DIR") or os.environ.get("CURSORBOX_PACKS_DIR")
+    if env:
+        return Path(env)
+    return _documents_dir() / "CursorMagic" / "主题包"
+
+
+def migrate_legacy_packs_dir(docs_dir: str | Path | None = None) -> bool:
+    """首次启动时，把旧的 文档\\CursorBox\\主题包 整体搬到 文档\\CursorMagic\\主题包。"""
+    docs = Path(docs_dir) if docs_dir is not None else _documents_dir()
+    old = docs / "CursorBox" / "主题包"
+    new = docs / "CursorMagic" / "主题包"
+    if new.exists() or not old.exists():
+        return False
+    try:
+        new.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(old), str(new))
+        try:
+            old.parent.rmdir()
+        except OSError:
+            pass
+        return True
+    except OSError:
+        return False
 
 
 DEFAULT_CONFIG = {
@@ -72,6 +117,17 @@ class CursorEngine:
         self.config.update(self._load_config())
         if not isinstance(self.config.get("scan_dirs"), list):
             self.config["scan_dirs"] = []
+        # 仅真实默认启动时迁移旧版路径（测试 / 显式 --home、--packs-dir、环境变量覆盖不触碰真实目录）
+        self.migrated_packs_dir = False
+        env_override = any(os.environ.get(k) for k in (
+            "CURSORMAGIC_HOME", "CURSORBOX_HOME", "CURSORMAGIC_PACKS_DIR", "CURSORBOX_PACKS_DIR",
+        ))
+        if home is None and packs_dir is None and not env_override:
+            self.migrated_packs_dir = migrate_legacy_packs_dir()
+            raw = str(self.config.get("packs_dir") or "").strip()
+            if raw and Path(os.path.expandvars(raw)) == legacy_packs_dir():
+                self.config["packs_dir"] = ""
+                self.save_config()
         self.blank_cur = self.home / "blank.cur"
         self.hider = win32.CursorHider(
             self.blank_cur,
@@ -106,7 +162,7 @@ class CursorEngine:
     # ---------------- 主题库 ----------------
     @property
     def packs_root(self) -> Path:
-        """统一主题包文件夹；config["packs_dir"] 可覆盖默认的 文档\\CursorBox\\主题包。"""
+        """统一主题包文件夹；config["packs_dir"] 可覆盖默认的 文档\\CursorMagic\\主题包。"""
         if self._packs_dir_override is not None:
             return self._packs_dir_override
         raw = str(self.config.get("packs_dir") or "").strip()
@@ -357,7 +413,7 @@ class CursorEngine:
         self.config["active_theme"] = None
         self.config["size_px"] = self.config.get("baseline_size_px", 32)
         self.save_config()
-        return True, "已还原为使用 CursorBox 之前的指针设置"
+        return True, "已还原为使用 CursorMagic 之前的指针设置"
 
     # ---------------- 隐藏指针 ----------------
     @property

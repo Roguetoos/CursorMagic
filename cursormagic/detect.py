@@ -125,7 +125,7 @@ def scan_installed(themes_root: Path) -> tuple[list[dict], set[str]]:
         if not role_src:
             continue
         paths = list(role_src.values())
-        # 跳过 CursorBox 自己登记的主题方案
+        # 跳过 CursorMagic 自己登记的主题方案
         if all(_is_under(Path(p), themes_root) for p in paths):
             continue
         parents = {_norm(Path(p).parent) for p in paths}
