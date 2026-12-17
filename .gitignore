@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment
+.venv/
+
+# Build outputs
+build/
+dist/
+*.spec
+
+# Local temp / test artifacts
+_devhome/
+_inspect/
+_*.png

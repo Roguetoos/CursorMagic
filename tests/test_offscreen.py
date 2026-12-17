@@ -1,0 +1,291 @@
+"""CursorBox 离屏界面流程测试（mock 系统调用，不会改真实指针/注册表）。
+
+运行：.venv\\Scripts\\python.exe tests\\test_offscreen.py
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import cursorbox.win32 as w  # noqa: E402
+
+CALLS: list[tuple] = []
+STATE = {"size": 48}
+
+
+def install_mocks() -> None:
+    w.snapshot_cursors_key = lambda: {
+        r: [2, rf"C:\base\{r}.ani"] for r in w.ROLE_ORDER
+    } | {"CursorBaseSize": [4, 48]}
+    w.get_cursor_base_size = lambda default=32: STATE["size"]
+    w.set_scheme_registration = lambda n, paths: CALLS.append(
+        ("scheme", n, sum(1 for p in paths if p))
+    )
+
+    def set_active(n, paths, size=None):
+        STATE["size"] = size or STATE["size"]
+        CALLS.append(("active", n, size, len(paths), [str(p) for p in list(paths.values())]))
+
+    def set_base(px):
+        STATE["size"] = px
+        CALLS.append(("basesize", px))
+
+    def restore(snap):
+        STATE["size"] = snap["CursorBaseSize"][1]
+        CALLS.append(("restore",))
+
+    w.set_active_cursors = set_active
+    w.set_cursor_base_size = set_base
+    w.spi_set_cursors = lambda: True
+    w.reload_cursors_from_registry = lambda: True
+    w.restore_cursors_key = restore
+    w.delete_scheme_registration = lambda n: CALLS.append(("del_scheme", n))
+    w.get_acc_cursor_size_level = lambda: 2
+    w.set_acc_cursor_size_level = lambda lv: CALLS.append(("acc_level", lv))
+    w.set_acc_cursor_size_px = lambda px: CALLS.append(("acc_px", px))
+    w.set_live_cursor_base_size = lambda px: (CALLS.append(("live_base", px)) or True)
+
+    def apply_live(paths, px):
+        n = sum(1 for p in paths.values() if p)
+        CALLS.append(("live_cursors", px, n))
+        return n
+
+    w.apply_live_cursors = apply_live
+
+
+class FakeHider:
+    def __init__(self):
+        self.hidden = False
+        self.reason = None
+
+    def hide(self):
+        self.hidden = True
+        return True, ""
+
+    def restore(self):
+        self.hidden = False
+        return True
+
+    def should_restore(self):
+        return self.reason
+
+
+def main() -> int:
+    install_mocks()
+    import cursorbox.ui as ui
+
+    threads: list = []
+
+    class FakeThread:
+        def __init__(self, combo, cb):
+            self.combo = combo
+            self.cb = cb
+            self.stopped = False
+            threads.append(self)
+
+        def start_and_wait(self, timeout=1.5):
+            return True
+
+        def stop(self):
+            self.stopped = True
+
+    ui.HotkeyThread = FakeThread
+
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtWidgets import QApplication, QMessageBox
+
+    from cursorbox.engine import CursorEngine
+    from cursorbox.theme_pack import install_from_files
+
+    app = QApplication.instance() or QApplication([])
+
+    def wait_until(cond, timeout=20.0):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            app.processEvents()
+            time.sleep(0.03)
+            if cond():
+                return True
+        return False
+
+    def ok(cond, what, detail=""):
+        if not cond:
+            raise AssertionError(f"{what} {detail}")
+        print("PASS:", what)
+
+    def row_for(widget, theme_id):
+        for i in range(widget.theme_list.count()):
+            if widget.theme_list.item(i).data(ui.Qt.ItemDataRole.UserRole) == theme_id:
+                return i
+        raise AssertionError(f"theme row not found: {theme_id}")
+
+    tmp = Path(tempfile.mkdtemp(prefix="cb_flow_"))
+    try:
+        eng = CursorEngine(tmp)
+        eng.hider = FakeHider()
+        for zp in sorted(Path(r"D:/zanyong/黍标/windows鼠标指针").glob("*.zip")):
+            eng.install_zip(zp)
+        base = Path(r"C:/Windows/Cursors/Misono Mika")
+        names = {
+            "Arrow": "Normal.ani", "Help": "Help.ani", "AppStarting": "Working.ani",
+            "Wait": "Busy.ani", "Crosshair": "Precision.ani", "IBeam": "Text.ani",
+            "NWPen": "Handwriting.ani", "No": "Unavailable.ani", "SizeNS": "Vertical.ani",
+            "SizeWE": "Horizontal.ani", "SizeNWSE": "Diagonal1.ani", "SizeNESW": "Diagonal2.ani",
+            "SizeAll": "Move.ani", "UpArrow": "Alternate.ani", "Hand": "Link.ani",
+            "Pin": "Pin.cur", "Person": "Person.cur",
+        }
+        install_from_files({r: str(base / f) for r, f in names.items()}, "Misono Mika",
+                           eng.themes_root, source=str(base), kind="installed")
+        win = ui.MainWindow(eng)
+        ok(len(threads) == 1 and threads[0].combo == "Ctrl+Alt+H", "hotkey registered")
+        ok(win.theme_list.count() == 6 and win.theme_count.text() == "已安装 6 套", "6 themes listed")
+        ok(win.current_theme()["scheme_name"] == "Shu Animated A", "first theme selected",
+           win.current_theme()["scheme_name"])
+
+        row_c = row_for(win, "shu-animated-c")
+        win.theme_list.setCurrentRow(row_c)
+        ok(win.current_theme()["scheme_name"] == "Shu Animated C", "selected C",
+           win.current_theme()["scheme_name"])
+        ok(win._slider_px() == 48, "initial slider 48", win._slider_px())
+        win.on_apply()
+        ok(eng.config["active_theme"] == "shu-animated-c" and eng.config["size_px"] == 48,
+           "apply C at 48", (eng.config["active_theme"], eng.config["size_px"]))
+        last = [c for c in CALLS if c[0] == "active"][-1]
+        ok(last[1] == "Shu Animated C" and last[2] == 48 and last[3] == 17, "active registry call",
+           last[:4])
+        ok(all("sized" in p and "\\48\\" in p for p in last[4]), "48 sized paths", last[4][:2])
+        ok(("live_base", 32) in CALLS and ("live_cursors", 48, 17) in CALLS
+           and ("acc_px", 48) in CALLS and ("basesize", 48) in CALLS,
+           "live 48px applied via SetSystemCursor at base 32", [c for c in CALLS if c[0].startswith("live_")][-4:])
+        ok(win.theme_list.item(row_c).text().startswith("使用中 · Shu Animated C"), "list marks in use",
+           win.theme_list.item(row_c).text())
+
+        # 非原生档 112：后台生成 + 自动应用
+        win.slider.setValue(5)
+        ok(win.size_value.text() == "112 px" and win.badge.text() == "高清重采样", "112 badge")
+        ok(wait_until(lambda: eng.config["size_px"] == 112 and win._build_worker is None),
+           "worker applies 112", eng.config["size_px"])
+        last = [c for c in CALLS if c[0] == "active"][-1]
+        ok(last[2] == 112 and any("\\112\\" in p for p in last[4]), "112 sized paths active",
+           last[:4])
+        ok(eng.cached_paths("shu-animated-c", 112) is not None, "112 cache exists")
+        ok(win.status_label.text().startswith("已应用「Shu Animated C」 · 112 px"), "112 status",
+           win.status_label.text())
+        ok(win.badge.text() == "高清重采样", "112 badge unchanged")
+
+        # 原生档 128
+        win.slider.setValue(6)
+        ok(win.badge.text() == "原生高清", "128 badge native")
+        ok(wait_until(lambda: eng.config["size_px"] == 128 and win._build_worker is None),
+           "worker applies 128", eng.config["size_px"])
+        ok(win.status_label.text().startswith("已应用「Shu Animated C」 · 128 px"), "128 status",
+           win.status_label.text())
+
+        # 选中未应用主题 D + 拖滑块：不改系统
+        n_active = len([c for c in CALLS if c[0] == "active"])
+        row_d = row_for(win, "shu-animated-d")
+        win.theme_list.setCurrentRow(row_d)
+        ok(win.current_theme()["scheme_name"] == "Shu Animated D", "selected D")
+        win.slider.setValue(4)
+        ok(win.badge.text() == "原生高清", "D at 96 native")
+        wait_until(lambda: False, 0.5)
+        ok(eng.config["size_px"] == 128 and eng.active_theme() == "shu-animated-c",
+           "inactive drag does not touch system", (eng.config["size_px"], eng.active_theme()))
+        ok("应用所选" in win.status_label.text(), "inactive drag hint", win.status_label.text())
+        ok(len([c for c in CALLS if c[0] == "active"]) == n_active, "no active call for inactive")
+        win.on_apply()
+        ok(eng.config["active_theme"] == "shu-animated-d" and eng.config["size_px"] == 96,
+           "apply D at 96", (eng.config["active_theme"], eng.config["size_px"]))
+        ok(win.theme_list.item(row_d).text().startswith("使用中 · Shu Animated D"), "D marked in use")
+
+        # 快速拖动：112 生成中改成 144 → 只应用 144
+        win.slider.setValue(5)
+        ok(wait_until(lambda: win._build_worker is not None, 3), "112 build started")
+        win.slider.setValue(7)
+        ok(wait_until(lambda: eng.config["size_px"] == 144 and win._build_worker is None, 25),
+           "coalesced to 144", (eng.config["size_px"], win._build_worker))
+        wait_until(lambda: win._pending_build is None, 2)
+        ok(eng.config["size_px"] == 144, "final size 144", eng.config["size_px"])
+        stale = [c for c in CALLS if c[0] == "active" and c[1] == "Shu Animated D" and c[2] == 112]
+        ok(not stale, "stale 112 not applied", stale)
+
+        # 隐藏 / 恢复
+        win.toggle_hide()
+        ok(eng.is_hidden and win.btn_toggle.text() == "恢复指针"
+           and win.state_label.text() == "指针已隐藏", "hide toggles UI")
+        eng.hider.reason = "move"
+        win._poll_hidden()
+        ok(not eng.is_hidden and "鼠标移动" in win.status_label.text(), "auto restore on move",
+           win.status_label.text())
+        eng.hider.reason = None
+        win.toggle_hide()
+        ok(eng.is_hidden, "hide via toggle")
+        win.toggle_hide()
+        ok(not eng.is_hidden, "restore via toggle")
+
+        # 修改快捷键
+        win.key_edit.setKeySequence(QKeySequence("Ctrl+Shift+F9"))
+        win.on_save_hotkey()
+        ok(eng.config["hotkey"] == "Ctrl+Shift+F9" and threads[-1].combo == "Ctrl+Shift+F9"
+           and len(threads) == 2 and threads[0].stopped, "hotkey updated", eng.config["hotkey"])
+
+        # 删除正在使用的主题：先还原，再删除
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+        row_d = row_for(win, "shu-animated-d")
+        win.theme_list.setCurrentRow(row_d)
+        ok(win.current_theme()["id"] == "shu-animated-d", "D selected for delete")
+        win.on_delete_theme()
+        ok(not eng.theme("shu-animated-d") and eng.config["active_theme"] is None
+           and ("del_scheme", "Shu Animated D") in CALLS, "active theme deleted after restore")
+        ok(STATE["size"] == 48 and ("restore",) in CALLS and win.theme_list.count() == 5,
+           "restored baseline on delete", (STATE["size"], win.theme_list.count()))
+        ok(win.slider.value() == 1 and win.size_value.text() == "48 px", "slider synced to baseline",
+           (win.slider.value(), win.size_value.text()))
+        ok(("acc_level", 2) in CALLS, "baseline acc cursor size restored", [c for c in CALLS if c[0] == "acc_level"])
+
+        # 检测对话框
+        cands = eng.detect_local(extra_dirs=[r"D:/zanyong/黍标"], include_default=False)
+        ok(any(c["name"] == "Misono Mika" and c["kind"] == "installed" and c["already"] for c in cands),
+           "detected Misono installed scheme")
+        ok(sum(1 for c in cands if c["kind"] == "zip") == 5, "detected 5 zips")
+        dlg = ui.DetectDialog(eng, cands)
+        ok(dlg.list.count() == len(cands), "dialog lists all candidates")
+        pre = [c["name"] for c in dlg.checked_candidates()]
+        ok(pre == ["Shu Animated D"], "in-library unchecked, deleted D pre-checked", pre)
+        for i in range(dlg.list.count()):
+            it = dlg.list.item(i)
+            c = it.data(ui.Qt.ItemDataRole.UserRole)
+            if c["kind"] == "zip" and c["name"] == "Shu Animated A":
+                it.setCheckState(ui.Qt.CheckState.Checked)
+        picked = [c["name"] for c in dlg.checked_candidates()]
+        ok(sorted(picked) == ["Shu Animated A", "Shu Animated D"], "manual check works", picked)
+        dlg._on_import()
+        ok(dlg.result() == 1 and any(c["name"] == "Shu Animated A"
+                                     for c in dlg.selected_candidates), "dialog accept selection")
+
+        # 导入未在库主题（检测 Misono 新库测试在另一脚本）
+        win.on_restore()
+        ok(eng.config["active_theme"] is None and ("restore",) in CALLS, "restore initial OK")
+
+        # CursorHider 的恢复钩子：启用主题时先走 on_restore（原生大尺寸重换入）
+        h = w.CursorHider(Path(tmp) / "hider_blank.cur")
+        h.hidden = True
+        h.on_restore = lambda: (CALLS.append(("hook_restore",)) or True)
+        ok(h.restore() and not h.hidden and ("hook_restore",) in CALLS, "hider uses on_restore hook")
+        win.shutdown()
+        print("ALL OFFSCREEN FLOW TESTS PASSED")
+        return 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
