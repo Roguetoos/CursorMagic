@@ -6,9 +6,11 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,6 +18,83 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import cursorbox.win32 as w  # noqa: E402
+from cursorbox import cursor_build  # noqa: E402
+from PIL import Image, ImageDraw  # noqa: E402
+
+# 合成测试主题用的角色文件名（按 theme_pack 的文件名启发式可全部识别）
+ROLE_FILES = {
+    "Arrow": "arrow.ani", "Help": "help.ani", "AppStarting": "working.ani",
+    "Wait": "busy.ani", "Crosshair": "crosshair.ani", "IBeam": "ibeam.ani",
+    "NWPen": "nwpen.ani", "No": "no.ani", "SizeNS": "sizens.ani",
+    "SizeWE": "sizewe.ani", "SizeNWSE": "sizenwse.ani", "SizeNESW": "sizenesw.ani",
+    "SizeAll": "sizeall.ani", "UpArrow": "uparrow.ani", "Hand": "hand.ani",
+    "Pin": "pin.ani", "Person": "person.ani",
+}
+
+_ARROW_PTS = [
+    (0.10, 0.05), (0.10, 0.75), (0.30, 0.58), (0.45, 0.90),
+    (0.60, 0.82), (0.45, 0.50), (0.72, 0.50),
+]
+
+
+def _make_cur_blob(sizes: list[int]) -> bytes:
+    """内嵌多档尺寸 PNG 的 CUR 帧（合成箭头图）。"""
+    entries = []
+    for s in sizes:
+        img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.polygon([(x * s, y * s) for x, y in _ARROW_PTS],
+                  fill=(99, 197, 201, 255), outline=(14, 79, 76, 255))
+        entries.append((s, max(0, int(s * 0.10)), max(0, int(s * 0.05)),
+                        cursor_build._encode_png(img)))
+    header = struct.pack("<HHH", 0, 2, len(entries))
+    offset = 6 + 16 * len(entries)
+    dirs, body = b"", b""
+    for s, hx, hy, png in entries:
+        dirs += struct.pack("<BBBBHHII", s if s < 256 else 0, s if s < 256 else 0,
+                            0, 0, hx, hy, len(png), offset)
+        body += png
+        offset += len(png)
+    return header + dirs + body
+
+
+def _make_ani(sizes: list[int], frames: int = 2, rate: int = 5) -> bytes:
+    blob = _make_cur_blob(sizes)
+    anih = struct.pack("<9I", 36, frames, frames, 0, 0, 0, 0, rate, 1)
+    fram = b"fram" + b"".join(cursor_build._chunk(b"icon", blob) for _ in range(frames))
+    payload = b"ACON" + cursor_build._chunk(b"anih", anih) + cursor_build._chunk(b"LIST", fram)
+    return b"RIFF" + struct.pack("<I", len(payload)) + payload
+
+
+def _write_theme_dir(out_dir: Path, sizes: list[int], frames: int = 2) -> dict[str, str]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = _make_ani(sizes, frames=frames)
+    files = {}
+    for role, fn in ROLE_FILES.items():
+        p = out_dir / fn
+        p.write_bytes(data)
+        files[role] = str(p)
+    return files
+
+
+def _make_test_zips(zips_dir: Path, fixtures_root: Path) -> list[Path]:
+    specs = {
+        "Shu Animated A": [32, 48, 64, 96, 128, 256],
+        "Shu Animated B": [32, 48, 64, 96, 128, 256],
+        "Shu Animated C": [32, 48, 64, 80, 96, 128, 256],
+        "Shu Animated D": [32, 48, 64, 96, 128, 192, 256],
+        "Shu Animated E": [32, 48, 64, 96, 128, 256],
+    }
+    zips_dir.mkdir(parents=True, exist_ok=True)
+    out = []
+    for name, sizes in specs.items():
+        files = _write_theme_dir(fixtures_root / name, sizes)
+        zp = zips_dir / f"{name}.zip"
+        with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for role, path in files.items():
+                zf.write(path, arcname=Path(path).name)
+        out.append(zp)
+    return sorted(out)
 
 CALLS: list[tuple] = []
 STATE = {"size": 48}
@@ -128,22 +207,20 @@ def main() -> int:
         raise AssertionError(f"theme row not found: {theme_id}")
 
     tmp = Path(tempfile.mkdtemp(prefix="cb_flow_"))
+    zips_dir = Path(tempfile.mkdtemp(prefix="cb_zips_"))  # 放在数据目录之外，检测扫描才会收录
     try:
         eng = CursorEngine(tmp)
         eng.hider = FakeHider()
-        for zp in sorted(Path(r"D:/zanyong/黍标/windows鼠标指针").glob("*.zip")):
+        test_zips = _make_test_zips(zips_dir, tmp / "fixtures")
+        ok(len(test_zips) == 5, "synthetic test zips created")
+        for zp in test_zips:
             eng.install_zip(zp)
-        base = Path(r"C:/Windows/Cursors/Misono Mika")
-        names = {
-            "Arrow": "Normal.ani", "Help": "Help.ani", "AppStarting": "Working.ani",
-            "Wait": "Busy.ani", "Crosshair": "Precision.ani", "IBeam": "Text.ani",
-            "NWPen": "Handwriting.ani", "No": "Unavailable.ani", "SizeNS": "Vertical.ani",
-            "SizeWE": "Horizontal.ani", "SizeNWSE": "Diagonal1.ani", "SizeNESW": "Diagonal2.ani",
-            "SizeAll": "Move.ani", "UpArrow": "Alternate.ani", "Hand": "Link.ani",
-            "Pin": "Pin.cur", "Person": "Person.cur",
-        }
-        install_from_files({r: str(base / f) for r, f in names.items()}, "Misono Mika",
-                           eng.themes_root, source=str(base), kind="installed")
+        # 第 6 套主题：由生成的文件直接安装（模拟“已安装方案/文件夹”导入）
+        time.sleep(1.05)  # 让 imported_at 晚于 5 个测试包，列表顺序稳定
+        miso_dir = tmp / "fixtures" / "Misono Mika"
+        miso_files = _write_theme_dir(miso_dir, [32, 48, 64, 96, 128, 256])
+        install_from_files(miso_files, "Misono Mika", eng.themes_root,
+                           source=str(miso_dir), kind="installed")
         win = ui.MainWindow(eng)
         ok(len(threads) == 1 and threads[0].combo == "Ctrl+Alt+H", "hotkey registered")
         ok(win.theme_list.count() == 6 and win.theme_count.text() == "已安装 6 套", "6 themes listed")
@@ -206,13 +283,22 @@ def main() -> int:
            "apply D at 96", (eng.config["active_theme"], eng.config["size_px"]))
         ok(win.theme_list.item(row_d).text().startswith("使用中 · Shu Animated D"), "D marked in use")
 
-        # 快速拖动：112 生成中改成 144 → 只应用 144
+        # 快速拖动：112 生成中改成 144 → 只应用 144（临时放慢构建，保证拖动发生在生成中）
+        orig_build = eng.build_sized
+
+        def slow_build(tid, px):
+            res = orig_build(tid, px)
+            time.sleep(0.45)
+            return res
+
+        eng.build_sized = slow_build
         win.slider.setValue(5)
         ok(wait_until(lambda: win._build_worker is not None, 3), "112 build started")
         win.slider.setValue(7)
         ok(wait_until(lambda: eng.config["size_px"] == 144 and win._build_worker is None, 25),
            "coalesced to 144", (eng.config["size_px"], win._build_worker))
         wait_until(lambda: win._pending_build is None, 2)
+        eng.build_sized = orig_build
         ok(eng.config["size_px"] == 144, "final size 144", eng.config["size_px"])
         stale = [c for c in CALLS if c[0] == "active" and c[1] == "Shu Animated D" and c[2] == 112]
         ok(not stale, "stale 112 not applied", stale)
@@ -252,9 +338,9 @@ def main() -> int:
         ok(("acc_level", 2) in CALLS, "baseline acc cursor size restored", [c for c in CALLS if c[0] == "acc_level"])
 
         # 检测对话框
-        cands = eng.detect_local(extra_dirs=[r"D:/zanyong/黍标"], include_default=False)
-        ok(any(c["name"] == "Misono Mika" and c["kind"] == "installed" and c["already"] for c in cands),
-           "detected Misono installed scheme")
+        cands = eng.detect_local(extra_dirs=[str(zips_dir)], include_default=False)
+        ok(any(c["name"] == "Shu Animated D" and c["kind"] == "zip" and not c["already"] for c in cands),
+           "detected deleted theme D zip as new candidate")
         ok(sum(1 for c in cands if c["kind"] == "zip") == 5, "detected 5 zips")
         dlg = ui.DetectDialog(eng, cands)
         ok(dlg.list.count() == len(cands), "dialog lists all candidates")
@@ -285,6 +371,7 @@ def main() -> int:
         return 0
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+        shutil.rmtree(zips_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
