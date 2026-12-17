@@ -48,6 +48,8 @@ SPIF_SENDCHANGE = 0x0002
 IMAGE_CURSOR = 2
 LR_LOADFROMFILE = 0x0010
 ACC_KEY = r"Software\Microsoft\Accessibility"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "CursorMagic"
 MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, MOD_NOREPEAT = 0x0001, 0x0002, 0x0004, 0x0008, 0x4000
 WM_QUIT, WM_HOTKEY = 0x0012, 0x0312
 HOTKEY_ID = 0xC0B0
@@ -214,6 +216,31 @@ def set_acc_cursor_size_level(level: int) -> None:
 def acc_level_for_px(size_px: int) -> int:
     """像素 → 辅助功能档位（1 档 = 32 px，每档 +16）。"""
     return max(1, min(15, (int(size_px) - 32) // 16 + 1))
+
+
+# ---------------- 开机自启动（HKCU Run，免管理员） ----------------
+
+def get_autostart_command(name: str = AUTOSTART_NAME) -> str:
+    """读取当前用户的 Run 启动项命令；未设置返回空字符串。"""
+    try:
+        with winreg.OpenKey(HKCU, RUN_KEY) as key:
+            val, _ = winreg.QueryValueEx(key, name)
+        return str(val)
+    except OSError:
+        return ""
+
+
+def set_autostart_command(command: str, name: str = AUTOSTART_NAME) -> None:
+    with winreg.CreateKeyEx(HKCU, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, name, 0, winreg.REG_SZ, command)
+
+
+def delete_autostart_command(name: str = AUTOSTART_NAME) -> None:
+    try:
+        with winreg.OpenKey(HKCU, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, name)
+    except FileNotFoundError:
+        pass
 
 
 def set_acc_cursor_size_px(size_px: int) -> None:

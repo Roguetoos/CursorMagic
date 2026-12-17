@@ -75,6 +75,10 @@ QPushButton#toggle {{ background: {C_DEEP}; color: #ffffff; border: 1px solid {C
 QPushButton#toggle:hover {{ background: #12615C; }}
 QPushButton#toggle[hidden="true"] {{ background: {C_CELESTE}; color: #08302E; border-color: {C_CELESTE}; }}
 QPushButton#toggle[hidden="true"]:hover {{ background: #55B8BC; }}
+QPushButton#autoStart {{ background: #ffffff; color: {C_MUTED}; border: 1px solid {C_BORDER};
+                         border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 600; }}
+QPushButton#autoStart:hover {{ color: {C_DEEP}; border-color: {C_CELESTE}; }}
+QPushButton#autoStart[on="true"] {{ background: {C_SOFT}; color: {C_DEEP}; border-color: {C_CELESTE}; }}
 QSlider::groove:horizontal {{ height: 6px; background: #DCEBEA; border-radius: 3px; }}
 QSlider::sub-page:horizontal {{ background: {C_CELESTE}; border-radius: 3px; }}
 QSlider::handle:horizontal {{ width: 16px; height: 16px; margin: -6px 0; border-radius: 9px;
@@ -419,6 +423,12 @@ class MainWindow(QMainWindow):
         titles.addWidget(st)
         header.addLayout(titles)
         header.addStretch(1)
+        self.btn_autostart = QPushButton("")
+        self.btn_autostart.setObjectName("autoStart")
+        self.btn_autostart.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_autostart.clicked.connect(self.on_toggle_autostart)
+        header.addWidget(self.btn_autostart, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addSpacing(6)
         ver = QLabel(f"V{__version__}")
         ver.setObjectName("version")
         header.addWidget(ver, 0, Qt.AlignmentFlag.AlignTop)
@@ -602,12 +612,31 @@ class MainWindow(QMainWindow):
         outer.addLayout(foot)
         outer.addStretch(1)
         self._refresh_hotkey_texts()
+        self._refresh_autostart()
 
     # ------------------------------------------------------------------ 提示信息
     def show_status(self, msg: str, error: bool = False) -> None:
         self.status_label.setText(msg)
         _set_prop(self.status_label, "error", "true" if error else "false")
         self._status_timer.start(7000 if error else 5000)
+
+    # ------------------------------------------------------------------ 开机自启动
+    def _refresh_autostart(self) -> None:
+        on = self.engine.autostart_enabled()
+        self.btn_autostart.setText("开机自启动：开" if on else "开机自启动：关")
+        self.btn_autostart.setToolTip(
+            "已写入当前用户启动项（HKCU\\...\\Run），登录后自动在托盘运行并校准已应用的指针；点击关闭"
+            if on else
+            "点击开启：登录 Windows 后自动在托盘运行并校准已应用的指针（只写当前用户注册表，免管理员）"
+        )
+        _set_prop(self.btn_autostart, "on", "true" if on else "false")
+
+    def on_toggle_autostart(self) -> None:
+        if self.readonly_ui:
+            return
+        ok, msg = self.engine.set_autostart(not self.engine.autostart_enabled())
+        self._refresh_autostart()
+        self.show_status(msg, error=not ok)
 
     def _refresh_hotkey_texts(self) -> None:
         combo = self.engine.config.get("hotkey", "Ctrl+Alt+H")
@@ -1060,6 +1089,7 @@ class MainWindow(QMainWindow):
     def refresh_state(self) -> None:
         self._sync_slider_to_registry()
         self._update_toggle_button()
+        self._refresh_autostart()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self.readonly_ui or self._quit_requested or self.tray is None:

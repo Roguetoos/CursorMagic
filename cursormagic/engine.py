@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 import winreg
 from pathlib import Path
 
@@ -158,6 +159,36 @@ class CursorEngine:
             except Exception:
                 self.config["baseline_acc_cursor_size"] = None
             self.save_config()
+
+    # ---------------- 开机自启动（HKCU Run） ----------------
+    def autostart_command(self) -> str:
+        """登录时执行的命令：打包版直接运行 exe；源码/开发版用 pythonw 运行 main.py。
+        均带 --minimized，登录后静默驻留托盘并自动按保存尺寸校准指针。"""
+        if getattr(sys, "frozen", False):
+            return f'"{Path(sys.executable)}" --minimized'
+        exe = Path(sys.executable)
+        pyw = exe.with_name("pythonw.exe")
+        if pyw.exists():
+            exe = pyw
+        script = Path(__file__).resolve().parent.parent / "main.py"
+        return f'"{exe}" "{script}" --minimized'
+
+    def autostart_enabled(self) -> bool:
+        try:
+            return bool(win32.get_autostart_command())
+        except OSError:
+            return False
+
+    def set_autostart(self, enabled: bool) -> tuple[bool, str]:
+        try:
+            if enabled:
+                cmd = self.autostart_command()
+                win32.set_autostart_command(cmd)
+                return True, "已开启开机自启动：登录后自动在托盘运行并校准指针"
+            win32.delete_autostart_command()
+            return True, "已关闭开机自启动"
+        except OSError as exc:
+            return False, f"{'开启' if enabled else '关闭'}开机自启动失败：{exc}"
 
     # ---------------- 主题库 ----------------
     @property

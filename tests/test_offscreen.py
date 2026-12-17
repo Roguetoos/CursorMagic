@@ -97,7 +97,7 @@ def _make_test_zips(zips_dir: Path, fixtures_root: Path) -> list[Path]:
     return sorted(out)
 
 CALLS: list[tuple] = []
-STATE = {"size": 48}
+STATE = {"size": 48, "autostart": ""}
 
 
 def install_mocks() -> None:
@@ -138,6 +138,9 @@ def install_mocks() -> None:
         return n
 
     w.apply_live_cursors = apply_live
+    w.get_autostart_command = lambda name="CursorMagic": STATE["autostart"]
+    w.set_autostart_command = lambda cmd, name="CursorMagic": STATE.__setitem__("autostart", cmd)
+    w.delete_autostart_command = lambda name="CursorMagic": STATE.__setitem__("autostart", "")
 
 
 class FakeHider:
@@ -325,6 +328,22 @@ def main() -> int:
         ok(eng.is_hidden, "hide via toggle")
         win.toggle_hide()
         ok(not eng.is_hidden, "restore via toggle")
+
+        # 开机自启动开关（HKCU Run）
+        ok(not eng.autostart_enabled() and win.btn_autostart.text() == "开机自启动：关"
+           and win.btn_autostart.property("on") == "false", "autostart initially off")
+        win.btn_autostart.click()
+        cmd = STATE["autostart"]
+        ok(eng.autostart_enabled() and win.btn_autostart.text() == "开机自启动：开"
+           and win.btn_autostart.property("on") == "true", "autostart toggled on in UI")
+        ok(cmd.startswith('"') and cmd.endswith(' --minimized')
+           and (cmd.endswith('main.py" --minimized') or "CursorMagic.exe" in cmd),
+           "autostart command points to app with --minimized", cmd)
+        ok("已开启开机自启动" in win.status_label.text(), "autostart on status", win.status_label.text())
+        win.btn_autostart.click()
+        ok(not eng.autostart_enabled() and STATE["autostart"] == ""
+           and win.btn_autostart.text() == "开机自启动：关", "autostart toggled off")
+        ok("已关闭开机自启动" in win.status_label.text(), "autostart off status", win.status_label.text())
 
         # 修改快捷键
         win.key_edit.setKeySequence(QKeySequence("Ctrl+Shift+F9"))

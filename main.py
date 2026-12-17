@@ -14,10 +14,21 @@ def main() -> int:
     parser.add_argument("--packs-dir", default=None,
                         help="[开发] 统一主题包文件夹（默认 文档\\CursorMagic\\主题包）")
     parser.add_argument("--import-zip", nargs="+", metavar="ZIP", help="[命令行] 解析并安装主题包后退出，不改系统设置")
+    parser.add_argument("--autostart", choices=["on", "off"], default=None,
+                        help="[命令行] 开启 / 关闭开机自启动后退出")
+    parser.add_argument("--minimized", action="store_true",
+                        help="启动后只驻留托盘，不显示主窗口（开机自启动使用）")
     parser.add_argument("--screenshot", metavar="PNG", help="[开发] 离屏渲染界面截图后退出")
     parser.add_argument("--theme", default=None, help="[开发] 截图时模拟选中的主题 id")
     parser.add_argument("--size", type=int, default=96, help="[开发] 截图时模拟的指针像素大小")
     args = parser.parse_args()
+
+    if args.autostart:
+        from cursormagic.engine import CursorEngine
+        engine = CursorEngine(args.home, packs_dir=args.packs_dir)
+        ok, msg = engine.set_autostart(args.autostart == "on")
+        print(msg)
+        return 0 if ok else 1
 
     if args.import_zip:
         from cursormagic.engine import CursorEngine
@@ -80,7 +91,10 @@ def main() -> int:
 
     win = MainWindow(engine)
     app.aboutToQuit.connect(win.shutdown)
-    win.show()
+    if args.minimized and win.tray is not None:
+        pass  # 静默驻留托盘（登录自启动）
+    else:
+        win.show()
     return app.exec()
 
 

@@ -1,4 +1,4 @@
-# CursorMagic V1.2
+# CursorMagic V1.3
 
 自用的 Windows 11 鼠标指针工具箱：**真实像素放大 / 缩小**、**指针主题包管理**、**全局快捷键一键隐藏指针**。  
 单进程 · 免管理员 · 空闲零轮询 · 比安奇绿极简界面。  
@@ -19,6 +19,7 @@
 - **一键隐藏指针（UG / 博图时挡住的提示立刻露出）**
   - 默认快捷键 `Ctrl + Alt + H`（可改）；隐藏后移动鼠标、点击、再按一次或 10 秒超时自动恢复。
   - 隐藏时把 17 类系统光标临时换成透明光标，恢复时重新换回当前主题的原生尺寸指针。
+- **开机自启动（可选）**：界面右上角「开机自启动：开 / 关」一键开关。开启后写入当前用户启动项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`，登录 Windows 时静默在托盘启动（不弹主窗口），并按保存的尺寸自动校准已应用的指针主题；关闭即删除该启动项。也可用命令行 `CursorMagic.exe --autostart on|off` 设置。
 - **还原初始**：首次修改系统前自动保存原始指针注册表快照与辅助功能档位，随时一键还原。
 
 ## 从 CursorBox 升级
@@ -55,7 +56,7 @@ python -m venv .venv
 build.bat
 ```
 
-- `main.py`：程序入口（另有 `--import-zip`、`--screenshot`、`--packs-dir` 开发模式）
+- `main.py`：程序入口（另有 `--import-zip`、`--autostart on|off`、`--minimized`、`--screenshot`、`--packs-dir` 模式）
 - `cursormagic/cursor_build.py`：CUR / ANI 解析、内嵌尺寸挑选、DIB / PNG 解码、重采样与 RIFF 重建
 - `cursormagic/theme_pack.py`：zip / 文件夹主题安装、角色映射、预览生成
 - `cursormagic/detect.py`：本机主题检测
