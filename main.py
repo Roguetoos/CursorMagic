@@ -11,6 +11,8 @@ from pathlib import Path
 def main() -> int:
     parser = argparse.ArgumentParser(prog="CursorBox", description="Windows 鼠标指针工具箱（自用版）")
     parser.add_argument("--home", default=None, help="数据目录（默认 %LOCALAPPDATA%\\CursorBox）")
+    parser.add_argument("--packs-dir", default=None,
+                        help="[开发] 统一主题包文件夹（默认 文档\\CursorBox\\主题包）")
     parser.add_argument("--import-zip", nargs="+", metavar="ZIP", help="[命令行] 解析并安装主题包后退出，不改系统设置")
     parser.add_argument("--screenshot", metavar="PNG", help="[开发] 离屏渲染界面截图后退出")
     parser.add_argument("--theme", default=None, help="[开发] 截图时模拟选中的主题 id")
@@ -19,7 +21,7 @@ def main() -> int:
 
     if args.import_zip:
         from cursorbox.engine import CursorEngine
-        engine = CursorEngine(args.home)
+        engine = CursorEngine(args.home, packs_dir=args.packs_dir)
         out = []
         for zp in args.import_zip:
             try:
@@ -52,7 +54,7 @@ def main() -> int:
     app.setFont(font)
     app.setStyleSheet(QSS)
 
-    engine = CursorEngine(args.home)
+    engine = CursorEngine(args.home, packs_dir=args.packs_dir)
     screenshot_mode = bool(args.screenshot)
 
     if screenshot_mode:

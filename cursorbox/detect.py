@@ -325,9 +325,11 @@ def inspect_zip(zp: Path, themes_root: Path) -> dict | None:
 
 def scan_candidates(themes_root: str | Path, extra_dirs: list[str | Path] | None = None,
                     include_system: bool = True, include_default: bool = True,
-                    scan_dirs: list[str] | None = None, skip_root: str | Path | None = None) -> list[dict]:
+                    scan_dirs: list[str] | None = None, skip_root: str | Path | None = None,
+                    packs_dir: str | Path | None = None) -> list[dict]:
     themes_root = Path(themes_root)
     skip = Path(skip_root) if skip_root else themes_root.parent
+    packs = Path(packs_dir) if packs_dir else None
     out: list[dict] = []
     scheme_dirs: set[str] = set()
     if include_system:
@@ -362,7 +364,9 @@ def scan_candidates(themes_root: str | Path, extra_dirs: list[str | Path] | None
     for root in roots:
         if _is_under(root, themes_root):
             continue
-        folders, zips = scan_folder_tree(root, themes_root, skip_root=skip, scheme_dirs=scheme_dirs)
+        # 统一主题包文件夹本身若在数据目录内（自定义/测试），也允许被显式扫描
+        root_skip = None if (packs is not None and _is_under(root, packs)) else skip
+        folders, zips = scan_folder_tree(root, themes_root, skip_root=root_skip, scheme_dirs=scheme_dirs)
         out.extend(folders)
         for z in zips:
             if all(_norm(z) != _norm(x) for x in found_zips):
@@ -387,10 +391,12 @@ def scan_candidates(themes_root: str | Path, extra_dirs: list[str | Path] | None
     return dedup[: _MAX_FOLDERS + _MAX_ZIPS + 40]
 
 
-def import_candidate(cand: dict, themes_root: str | Path) -> dict:
-    """把一个检测候选导入主题库（复制文件 + 生成预览；不应用、不改系统）。"""
+def import_candidate(cand: dict, themes_root: str | Path, packs_dir: str | Path) -> dict:
+    """把一个检测候选导入主题库（复制文件 + 生成预览；不应用、不改系统）。
+
+    zip 候选会移入统一主题包文件夹；文件夹/已安装方案候选复制进主题目录。"""
     if cand.get("kind") == "zip":
-        return install_pack(cand["path"], themes_root)
+        return install_pack(cand["path"], themes_root, packs_dir)
     role_src = {r: p for r, p in (cand.get("role_src") or {}).items() if Path(p).is_file()}
     if not role_src:
         raise PackError("源文件已不存在，无法导入")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import winreg
 from pathlib import Path
 
 from . import cursor_build, detect, win32
@@ -22,6 +23,28 @@ def default_home() -> Path:
     return Path(base) / "CursorBox"
 
 
+def default_packs_dir() -> Path:
+    """统一主题包文件夹：默认 文档\\CursorBox\\主题包（跟随系统“文档”位置，如 OneDrive 重定向）。"""
+    env = os.environ.get("CURSORBOX_PACKS_DIR")
+    if env:
+        return Path(env)
+    docs: Path | None = None
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+        ) as key:
+            raw = winreg.QueryValueEx(key, "Personal")[0]
+        expanded = os.path.expandvars(str(raw))
+        if expanded:
+            docs = Path(expanded)
+    except OSError:
+        docs = None
+    if docs is None:
+        docs = Path.home() / "Documents"
+    return docs / "CursorBox" / "主题包"
+
+
 DEFAULT_CONFIG = {
     "hotkey": "Ctrl+Alt+H",
     "hide_timeout_ms": 10000,
@@ -33,14 +56,16 @@ DEFAULT_CONFIG = {
     "size_px": None,
     "scan_dirs": [],
     "cache_keep_sizes": 2,
+    "packs_dir": "",
 }
 
 
 class CursorEngine:
-    def __init__(self, home: str | Path | None = None):
+    def __init__(self, home: str | Path | None = None, packs_dir: str | Path | None = None):
         self.home = Path(home) if home else default_home()
         self.themes_root = self.home / "themes"
         self.config_path = self.home / "config.json"
+        self._packs_dir_override = Path(packs_dir).expanduser() if packs_dir else None
         self.home.mkdir(parents=True, exist_ok=True)
         self.themes_root.mkdir(parents=True, exist_ok=True)
         self.config = dict(DEFAULT_CONFIG)
@@ -79,6 +104,21 @@ class CursorEngine:
             self.save_config()
 
     # ---------------- 主题库 ----------------
+    @property
+    def packs_root(self) -> Path:
+        """统一主题包文件夹；config["packs_dir"] 可覆盖默认的 文档\\CursorBox\\主题包。"""
+        if self._packs_dir_override is not None:
+            return self._packs_dir_override
+        raw = str(self.config.get("packs_dir") or "").strip()
+        if raw:
+            return Path(os.path.expandvars(os.path.expanduser(raw)))
+        return default_packs_dir()
+
+    def ensure_packs_dir(self) -> Path:
+        d = self.packs_root
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
     def themes(self) -> list[dict]:
         return list_themes(self.themes_root)
 
@@ -89,10 +129,11 @@ class CursorEngine:
         return self.themes_root / theme_id
 
     def install_zip(self, zip_path: str | Path) -> dict:
-        return install_pack(zip_path, self.themes_root)
+        """导入 zip 主题包：把原件移入统一主题包文件夹，再登记到主题库。"""
+        return install_pack(zip_path, self.themes_root, self.packs_root)
 
     def import_candidate(self, cand: dict) -> dict:
-        return detect.import_candidate(cand, self.themes_root)
+        return detect.import_candidate(cand, self.themes_root, self.packs_root)
 
     def delete_theme(self, theme_id: str) -> tuple[bool, str]:
         th = self.theme(theme_id)
@@ -107,7 +148,10 @@ class CursorEngine:
         except OSError:
             pass
         delete_theme(self.themes_root, theme_id)
-        return True, f"已删除主题「{th.get('scheme_name', theme_id)}」"
+        note = ""
+        if th.get("pack"):
+            note = f"；主题包仍保留在主题包文件夹（{th['pack']}）"
+        return True, f"已删除主题「{th.get('scheme_name', theme_id)}」{note}"
 
     # ---------------- 检测本机主题 ----------------
     def detect_local(self, extra_dirs: list[str | Path] | None = None,
@@ -119,6 +163,7 @@ class CursorEngine:
             include_default=include_default,
             scan_dirs=list(self.config.get("scan_dirs") or []),
             skip_root=self.home,
+            packs_dir=self.packs_root,
         )
 
     def add_scan_dir(self, folder: str | Path) -> None:
@@ -158,9 +203,11 @@ class CursorEngine:
         if not th:
             raise ValueError("主题不存在，请重新导入")
         px = max(16, min(256, int(size_px)))
+        pack_path = (self.packs_root / th["pack"]) if th.get("pack") else None
         return cursor_build.build_sized_theme(
             self.theme_root(theme_id), th, px,
             keep=int(self.config.get("cache_keep_sizes", 2)),
+            pack_path=pack_path,
         )
 
     def cached_paths(self, theme_id: str, size_px: int) -> dict[str, str] | None:

@@ -17,6 +17,7 @@ import shutil
 import struct
 import threading
 import time
+import zipfile
 from pathlib import Path
 
 from PIL import Image
@@ -347,8 +348,26 @@ def _prune_cache(sized_root: Path, keep_px: int, keep: int = 2) -> None:
 _build_lock = threading.Lock()
 
 
-def build_sized_theme(theme_root: str | Path, theme: dict, px: int, keep: int = 2) -> dict[str, str]:
-    """生成（或读取缓存）主题在 px 像素下的 17 类指针文件，返回 角色→文件路径。"""
+def _rebuild_role_data(data: bytes, target: int) -> tuple[bytes, str] | None:
+    """把一个角色文件按 target px 重建，返回 (数据, 扩展名)；非指针文件返回 None。"""
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"ACON":
+        return rebuild_ani(data, target), ".ani"
+    if data[:4] == b"\x00\x00\x02\x00":
+        return rebuild_cur(data, target), ".cur"
+    return None
+
+
+def build_sized_theme(
+    theme_root: str | Path,
+    theme: dict,
+    px: int,
+    keep: int = 2,
+    pack_path: str | Path | None = None,
+) -> dict[str, str]:
+    """生成（或读取缓存）主题在 px 像素下的 17 类指针文件，返回 角色→文件路径。
+
+    主题包主题（theme["pack"]）直接按需从统一主题包 zip 里读取角色文件，不在主题库常驻解压源；
+    文件夹/已安装方案主题（theme["files"]）沿用主题目录里的复制文件。"""
     theme_root = Path(theme_root)
     px = int(px)
     if not 16 <= px <= 256:
@@ -374,21 +393,40 @@ def build_sized_theme(theme_root: str | Path, theme: dict, px: int, keep: int = 
         tmp.mkdir(parents=True)
         files: dict[str, str] = {}
         try:
-            for role, rel in (theme.get("files") or {}).items():
-                src = theme_root / rel
-                if not src.exists():
-                    continue
-                data = src.read_bytes()
-                ext = src.suffix.lower()
-                if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"ACON":
-                    out, out_ext = rebuild_ani(data, px), ".ani"
-                elif data[:4] == b"\x00\x00\x02\x00":
-                    out, out_ext = rebuild_cur(data, px), ".cur"
-                else:
-                    continue
-                name = f"{role}{out_ext}"
-                (tmp / name).write_bytes(out)
-                files[role] = name
+            if theme.get("pack"):
+                pack_roles = theme.get("pack_roles") or {}
+                if not pack_path:
+                    raise FileNotFoundError(f"缺少主题包路径：{theme.get('pack')}")
+                pack_path = Path(pack_path)
+                if not pack_path.is_file():
+                    raise FileNotFoundError(
+                        f"主题包文件缺失：{pack_path}（请把主题包放回主题包文件夹，或重新导入）"
+                    )
+                with zipfile.ZipFile(pack_path) as zf:
+                    for role, member in pack_roles.items():
+                        try:
+                            data = zf.read(member)
+                        except KeyError:
+                            continue
+                        built = _rebuild_role_data(data, px)
+                        if built is None:
+                            continue
+                        out, out_ext = built
+                        name = f"{role}{out_ext}"
+                        (tmp / name).write_bytes(out)
+                        files[role] = name
+            else:
+                for role, rel in (theme.get("files") or {}).items():
+                    src = theme_root / rel
+                    if not src.exists():
+                        continue
+                    built = _rebuild_role_data(src.read_bytes(), px)
+                    if built is None:
+                        continue
+                    out, out_ext = built
+                    name = f"{role}{out_ext}"
+                    (tmp / name).write_bytes(out)
+                    files[role] = name
             if not files:
                 raise ValueError("主题里没有可生成的 .ani/.cur 文件")
             (tmp / "manifest.json").write_text(

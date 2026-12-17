@@ -209,18 +209,27 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="cb_flow_"))
     zips_dir = Path(tempfile.mkdtemp(prefix="cb_zips_"))  # 放在数据目录之外，检测扫描才会收录
     try:
-        eng = CursorEngine(tmp)
+        eng = CursorEngine(tmp, packs_dir=tmp / "packs")
         eng.hider = FakeHider()
         test_zips = _make_test_zips(zips_dir, tmp / "fixtures")
         ok(len(test_zips) == 5, "synthetic test zips created")
         for zp in test_zips:
             eng.install_zip(zp)
-        # 第 6 套主题：由生成的文件直接安装（模拟“已安装方案/文件夹”导入）
+        # 导入即移动：原 zip 进入统一主题包文件夹，主题库不再常驻解压源文件（files/）
+        packs = sorted(p.name for p in (tmp / "packs").glob("*.zip"))
+        ok(packs == sorted(zp.name for zp in test_zips), "zips moved into unified packs folder", packs)
+        ok(all(not zp.exists() for zp in test_zips), "source zips no longer at original paths")
+        ok(all(not (eng.theme_root(t["id"]) / "files").exists() and t.get("pack")
+               and len(t.get("pack_roles") or {}) == 17 for t in eng.themes()),
+           "themes reference packs instead of extracted files", [(t["id"], t.get("pack")) for t in eng.themes()])
+        # 第 6 套主题：由生成的文件直接安装（模拟“已安装方案/文件夹”导入，仍为 files 模式）
         time.sleep(1.05)  # 让 imported_at 晚于 5 个测试包，列表顺序稳定
         miso_dir = tmp / "fixtures" / "Misono Mika"
         miso_files = _write_theme_dir(miso_dir, [32, 48, 64, 96, 128, 256])
         install_from_files(miso_files, "Misono Mika", eng.themes_root,
                            source=str(miso_dir), kind="installed")
+        legacy = eng.build_sized("misono-mika", 48)
+        ok(len(legacy) == 17, "legacy files-based theme still builds", len(legacy))
         win = ui.MainWindow(eng)
         ok(len(threads) == 1 and threads[0].combo == "Ctrl+Alt+H", "hotkey registered")
         ok(win.theme_list.count() == 6 and win.theme_count.text() == "已安装 6 套", "6 themes listed")
@@ -331,17 +340,20 @@ def main() -> int:
         win.on_delete_theme()
         ok(not eng.theme("shu-animated-d") and eng.config["active_theme"] is None
            and ("del_scheme", "Shu Animated D") in CALLS, "active theme deleted after restore")
+        ok((tmp / "packs" / "Shu Animated D.zip").exists(), "deleted theme's pack kept in unified folder")
         ok(STATE["size"] == 48 and ("restore",) in CALLS and win.theme_list.count() == 5,
            "restored baseline on delete", (STATE["size"], win.theme_list.count()))
         ok(win.slider.value() == 1 and win.size_value.text() == "48 px", "slider synced to baseline",
            (win.slider.value(), win.size_value.text()))
         ok(("acc_level", 2) in CALLS, "baseline acc cursor size restored", [c for c in CALLS if c[0] == "acc_level"])
 
-        # 检测对话框
-        cands = eng.detect_local(extra_dirs=[str(zips_dir)], include_default=False)
+        # 检测对话框：统一主题包文件夹里保留的 5 个包，已入库的 4 个标 already，被删的 D 可重新导入
+        cands = eng.detect_local(extra_dirs=[str(eng.packs_root)], include_default=False)
         ok(any(c["name"] == "Shu Animated D" and c["kind"] == "zip" and not c["already"] for c in cands),
-           "detected deleted theme D zip as new candidate")
-        ok(sum(1 for c in cands if c["kind"] == "zip") == 5, "detected 5 zips")
+           "detected deleted theme D pack as new candidate")
+        ok(sum(1 for c in cands if c["kind"] == "zip") == 5, "detected 5 zips in unified folder")
+        ok(sum(1 for c in cands if c["kind"] == "zip" and c["already"]) == 4,
+           "kept packs of in-library themes marked already")
         dlg = ui.DetectDialog(eng, cands)
         ok(dlg.list.count() == len(cands), "dialog lists all candidates")
         pre = [c["name"] for c in dlg.checked_candidates()]
@@ -360,6 +372,29 @@ def main() -> int:
         # 导入未在库主题（检测 Misono 新库测试在另一脚本）
         win.on_restore()
         ok(eng.config["active_theme"] is None and ("restore",) in CALLS, "restore initial OK")
+
+        # 从统一主题包文件夹重新导入被删的 D：包留在原处，不重复移动
+        d_pack = tmp / "packs" / "Shu Animated D.zip"
+        th_d = eng.install_zip(d_pack)
+        ok(d_pack.exists() and th_d["pack"] == "Shu Animated D.zip" and th_d["id"] == "shu-animated-d",
+           "re-import from unified folder keeps pack in place", (d_pack.exists(), th_d.get("pack")))
+        ok(not (eng.theme_root("shu-animated-d") / "files").exists(), "re-import still references pack only")
+        # 防御：主题包被手动移走后给出清晰报错（不影响已缓存尺寸）
+        missing_pack = eng.packs_root / th_d["pack"]
+        hidden = eng.packs_root / "Shu Animated D.zip.off"
+        missing_pack.rename(hidden)
+        try:
+            eng.build_sized("shu-animated-d", 64)
+            ok(False, "missing pack should raise")
+        except FileNotFoundError as exc:
+            ok("主题包文件缺失" in str(exc), "missing pack gives clear error", str(exc))
+        finally:
+            hidden.rename(missing_pack)
+
+        # 默认统一文件夹路径（不改真实目录）
+        from cursorbox.engine import default_packs_dir
+        dp = default_packs_dir()
+        ok(dp.name == "主题包" and dp.parent.name == "CursorBox", "default packs dir is 文档\\CursorBox\\主题包", str(dp))
 
         # CursorHider 的恢复钩子：启用主题时先走 on_restore（原生大尺寸重换入）
         h = w.CursorHider(Path(tmp) / "hider_blank.cur")

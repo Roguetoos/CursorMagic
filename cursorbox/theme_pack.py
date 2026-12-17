@@ -1,5 +1,6 @@
-"""指针主题包：只读解析 zip 里的 Install.inf 与 .cur/.ani，解包进用户目录并记录角色映射。
+"""指针主题包：只读解析 zip 里的 Install.inf 与 .cur/.ani；导入时把 zip 移入统一主题包文件夹。
 
+主题库只记录包引用与预览，生成尺寸时再按需从包内读取对应角色文件。
 安全约定：INF 只当纯文本解析，绝不执行其中的 CopyFiles / AddReg / RunOnce 等指令。
 """
 from __future__ import annotations
@@ -7,9 +8,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import struct
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -408,9 +411,98 @@ def delete_theme(themes_root: str | Path, theme_id: str) -> None:
         shutil.rmtree(d, ignore_errors=True)
 
 
-def install_pack(zip_path: str | Path, themes_root: str | Path) -> dict:
-    """解析并解包主题到 themes_root/<id>/。不写注册表、不改系统光标。"""
-    info = analyze_pack(zip_path)
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _store_pack(src: Path, packs_dir: Path) -> tuple[Path, str, str]:
+    """把主题包移入统一主题包文件夹：复制 → 校验 SHA256 → 删除原件。
+
+    返回 (统一文件夹内的实际路径, SHA256, 提示)。若源文件本来就在统一文件夹里则不复制；
+    若统一文件夹中已有内容相同的包则直接复用（并删除源处的重复文件）。
+    """
+    packs_dir = Path(packs_dir)
+    try:
+        src_res = src.resolve()
+        packs_res = packs_dir.resolve()
+    except OSError as exc:
+        raise PackError(f"无法解析主题包路径：{exc}") from exc
+    if not src_res.is_file():
+        raise PackError("主题包文件不存在")
+    src_sha = _sha256_file(src_res)
+    try:
+        src_res.parent.relative_to(packs_res)
+        in_packs = True
+    except ValueError:
+        in_packs = False
+    if in_packs:
+        return src_res, src_sha, ""
+
+    packs_res.mkdir(parents=True, exist_ok=True)
+    target = packs_res / src_res.name
+    n = 2
+    while target.exists():
+        try:
+            if _sha256_file(target) == src_sha:
+                # 统一文件夹里已有完全相同的包：只需消费掉源处的这份重复文件
+                note = ""
+                try:
+                    os.remove(src_res)
+                except OSError as exc:
+                    note = f"包已在主题包文件夹中，但原文件未能删除：{exc}"
+                return target, src_sha, note
+        except OSError:
+            pass
+        target = packs_res / f"{src_res.stem} ({n}){src_res.suffix}"
+        n += 1
+
+    tmp = packs_res / f".tmp-{os.getpid()}-{threading.get_ident()}-{src_res.name}"
+    try:
+        shutil.copy2(src_res, tmp)
+        if _sha256_file(tmp) != src_sha:
+            raise PackError("复制后的主题包校验不一致，已取消导入")
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    note = ""
+    try:
+        os.remove(src_res)
+    except OSError as exc:
+        note = f"已复制到主题包文件夹，但原文件未能删除：{exc}"
+    return target, src_sha, note
+
+
+def install_pack(zip_path: str | Path, themes_root: str | Path, packs_dir: str | Path) -> dict:
+    """解析 zip 并把主题包移入统一的 packs_dir，主题库只保存包引用与预览。
+
+    不写注册表、不改系统光标；zip 内文件按需读取，不把整套源文件解压进主题库。"""
+    src = Path(zip_path)
+    if not src.is_file():
+        raise PackError("主题包文件不存在")
+    if src.suffix.lower() != ".zip":
+        raise PackError("只支持 .zip 主题包")
+    try:
+        info = analyze_pack(src)
+    except PackError:
+        raise
+    except zipfile.BadZipFile as exc:
+        raise PackError("不是有效的 zip 文件") from exc
+
+    packs_dir = Path(packs_dir)
+    target, digest, move_note = _store_pack(src, packs_dir)
+    try:
+        rel_pack = target.resolve().relative_to(packs_dir.resolve()).as_posix()
+    except (ValueError, OSError):
+        rel_pack = target.name
+
     root = Path(themes_root)
     root.mkdir(parents=True, exist_ok=True)
     scheme = info["scheme_name"]
@@ -423,37 +515,34 @@ def install_pack(zip_path: str | Path, themes_root: str | Path) -> dict:
     tdir = root / theme_id
     if tdir.exists():
         shutil.rmtree(tdir, ignore_errors=True)
-    (tdir / "files").mkdir(parents=True, exist_ok=True)
     (tdir / "preview").mkdir(parents=True, exist_ok=True)
-
-    files_rel: dict[str, str] = {}
-    with zipfile.ZipFile(zip_path) as zf:
-        for role, member in info["roles"].items():
-            ext = Path(member).suffix.lower() or ".ani"
-            rel = f"files/{role}{ext}"
-            (tdir / rel).write_bytes(zf.read(member))
-            files_rel[role] = rel
 
     preview_count = 0
     for i, png in enumerate(info["preview"]):
         (tdir / "preview" / f"{i:02d}.png").write_bytes(png)
         preview_count += 1
 
+    warnings = list(info["warnings"])
+    if move_note:
+        warnings.append(move_note)
     theme = {
         "id": theme_id,
         "scheme_name": scheme,
-        "source_zip": info["zip_name"],
-        "source": info["zip_name"],
         "kind": "zip",
+        "source": str(src),
+        "source_zip": src.name,
+        "pack": rel_pack,
+        "pack_sha256": digest,
+        "pack_roles": info["roles"],
+        "files": {},
         "imported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "roles": list(info["roles"].keys()),
-        "files": files_rel,
         "missing": info["missing"],
         "sizes": info["sizes"],
         "frames": info["frames"],
         "frame_ms": info["frame_ms"],
         "preview_count": preview_count,
-        "warnings": info["warnings"],
+        "warnings": warnings,
     }
     (tdir / "theme.json").write_text(json.dumps(theme, ensure_ascii=False, indent=2), encoding="utf-8")
     return theme

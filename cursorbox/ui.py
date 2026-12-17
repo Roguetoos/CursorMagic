@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QAction, QColor, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QPolygonF,
+    QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
+    QPolygonF,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel,
@@ -68,6 +69,8 @@ QPushButton#ghost {{ background: transparent; color: {C_MUTED}; border: none; pa
 QPushButton#ghost:hover {{ color: {C_DEEP}; background: {C_SOFT}; border-radius: 8px; }}
 QPushButton#linkDanger {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px; padding: 2px 6px; }}
 QPushButton#linkDanger:hover {{ color: {C_ERR}; }}
+QPushButton#link {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px; padding: 2px 6px; }}
+QPushButton#link:hover {{ color: {C_DEEP}; }}
 QPushButton#toggle {{ background: {C_DEEP}; color: #ffffff; border: 1px solid {C_DEEP}; font-weight: 600; padding: 9px 18px; }}
 QPushButton#toggle:hover {{ background: #12615C; }}
 QPushButton#toggle[hidden="true"] {{ background: {C_CELESTE}; color: #08302E; border-color: {C_CELESTE}; }}
@@ -236,7 +239,7 @@ class DetectDialog(QDialog):
         t = QLabel("检测本机指针主题")
         t.setObjectName("title")
         lay.addWidget(t)
-        d = QLabel("扫描系统已安装方案、桌面/下载/文档与已保存的扫描目录；主题可以是压缩包、解压文件夹或散装 .cur / .ani。Install.inf 只读解析，不会执行。")
+        d = QLabel("扫描系统已安装方案、桌面/下载/文档与已保存的扫描目录；主题可以是压缩包、解压文件夹或散装 .cur / .ani。导入的 zip 会移入统一主题包文件夹，Install.inf 只读解析，不会执行。")
         d.setObjectName("muted")
         d.setWordWrap(True)
         lay.addWidget(d)
@@ -468,10 +471,16 @@ class MainWindow(QMainWindow):
         ct2.setObjectName("cardTitle")
         row2.addWidget(ct2)
         row2.addStretch(1)
+        self.btn_packs = QPushButton("主题包文件夹")
+        self.btn_packs.setObjectName("link")
+        self.btn_packs.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_packs.setToolTip(f"打开统一存放主题包的文件夹：{self.engine.packs_root}")
+        self.btn_packs.clicked.connect(self.on_open_packs_dir)
+        row2.addWidget(self.btn_packs)
         self.btn_delete_theme = QPushButton("删除所选")
         self.btn_delete_theme.setObjectName("linkDanger")
         self.btn_delete_theme.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_delete_theme.setToolTip("只删除 CursorBox 主题库里的副本，不动原始主题包")
+        self.btn_delete_theme.setToolTip("从主题库移除条目和尺寸缓存；主题包仍保留在统一主题包文件夹")
         self.btn_delete_theme.clicked.connect(self.on_delete_theme)
         row2.addWidget(self.btn_delete_theme)
         self.theme_count = QLabel("已安装 0 套")
@@ -503,7 +512,7 @@ class MainWindow(QMainWindow):
         self.btn_import = QPushButton("导入包…")
         self.btn_import.setObjectName("secondary")
         self.btn_import.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_import.setToolTip("选择 zip 主题包导入（可多选）")
+        self.btn_import.setToolTip("选择 zip 主题包导入（会移入统一的主题包文件夹，可多选）")
         self.btn_import.clicked.connect(self.on_import)
         self.btn_detect = QPushButton("检测本机…")
         self.btn_detect.setObjectName("secondary")
@@ -810,6 +819,15 @@ class MainWindow(QMainWindow):
         self._update_toggle_button()
         self.show_status(msg, error=not ok)
 
+    def on_open_packs_dir(self) -> None:
+        try:
+            d = self.engine.ensure_packs_dir()
+        except OSError as exc:
+            self.show_status(f"无法创建主题包文件夹：{exc}", error=True)
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(d))):
+            self.show_status(f"无法打开文件夹：{d}", error=True)
+
     def on_delete_theme(self) -> None:
         tid = self.current_theme_id()
         th = self.current_theme()
@@ -817,9 +835,12 @@ class MainWindow(QMainWindow):
             self.show_status("先在列表里选中要删除的主题", error=True)
             return
         name = th.get("scheme_name", tid)
+        keep_note = ""
+        if th.get("pack"):
+            keep_note = f"\n主题包仍保留在主题包文件夹（{th['pack']}），之后可再次导入。"
         ret = QMessageBox.question(
             self, "删除主题",
-            f"从 CursorBox 删除「{name}」？\n\n只删除 CursorBox 主题库里的副本，不会删除原始压缩包或系统文件。\n若它正在使用，会先还原初始指针。",
+            f"从 CursorBox 删除「{name}」？\n\n只从主题库移除条目和尺寸缓存，不会删除主题包或系统文件。{keep_note}\n若它正在使用，会先还原初始指针。",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
