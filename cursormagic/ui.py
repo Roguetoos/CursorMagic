@@ -349,14 +349,18 @@ class MainWindow(QMainWindow):
         self.readonly_ui = readonly_ui
         self.setWindowTitle(f"CursorMagic V{__version__}")
         self.setWindowIcon(make_app_icon(64))
-        self.resize(780, 720)
+        self.resize(780, 760)
         self.setAcceptDrops(True)
         self._syncing = False
+        self._refreshing_themes = False
         self._hotkey_thread: HotkeyThread | None = None
+        self._quick_hotkey_thread: HotkeyThread | None = None
         self._quit_requested = False
         self._tray_tip_shown = False
         self._bridge = HotkeyBridge(self)
         self._bridge.triggered.connect(self.toggle_hide)
+        self._quick_bridge = HotkeyBridge(self)
+        self._quick_bridge.triggered.connect(self.quick_switch_theme)
 
         # 后台生成尺寸
         self._build_worker: BuildWorker | None = None
@@ -380,6 +384,7 @@ class MainWindow(QMainWindow):
         self.refresh_state()
         if not self.readonly_ui:
             self._register_hotkey(self.engine.config.get("hotkey", "Ctrl+Alt+H"), initial=True)
+            self._register_quick_hotkey(self.engine.config.get("quick_hotkey", "Ctrl+Alt+S"), initial=True)
             # 启动时把已启用的主题按保存尺寸重新换入（保证锁屏/重启后仍是原生清晰位图）
             QTimer.singleShot(150, self._reapply_saved_on_start)
 
@@ -543,9 +548,40 @@ class MainWindow(QMainWindow):
         body.addLayout(info, 1)
         v2.addLayout(body)
 
+        # 快捷切换：热键 + 勾选参与轮换的主题
+        quick_row = QHBoxLayout()
+        quick_row.setSpacing(6)
+        quick_cap = QLabel("快捷切换")
+        quick_cap.setObjectName("muted")
+        quick_cap.setToolTip("按一次全局快捷键，按当前指针大小切换到下一套已勾选的主题")
+        quick_row.addWidget(quick_cap)
+        self.quick_key_edit = QKeySequenceEdit()
+        self.quick_key_edit.setFixedWidth(150)
+        self.quick_key_edit.setToolTip("主题快捷切换热键（全局有效，保留当前指针大小）")
+        try:
+            self.quick_key_edit.setMaximumSequenceLength(1)
+        except Exception:
+            pass
+        self.quick_key_edit.setKeySequence(QKeySequence.fromString(
+            self.engine.config.get("quick_hotkey", "Ctrl+Alt+S"), QKeySequence.SequenceFormat.PortableText))
+        quick_row.addWidget(self.quick_key_edit)
+        self.btn_save_quick_key = QPushButton("保存")
+        self.btn_save_quick_key.setObjectName("secondary")
+        self.btn_save_quick_key.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save_quick_key.setToolTip("保存主题快捷切换热键")
+        self.btn_save_quick_key.clicked.connect(self.on_save_quick_hotkey)
+        quick_row.addWidget(self.btn_save_quick_key)
+        quick_row.addStretch(1)
+        self.quick_hint = QLabel("")
+        self.quick_hint.setObjectName("hint")
+        quick_row.addWidget(self.quick_hint)
+        v2.addLayout(quick_row)
+
         self.theme_list = QListWidget()
         self.theme_list.setIconSize(QSize(26, 26))
+        self.theme_list.setToolTip("勾选复选框的主题会加入快捷切换轮换；双击应用主题")
         self.theme_list.currentItemChanged.connect(self._on_theme_selected)
+        self.theme_list.itemChanged.connect(self._on_theme_check_changed)
         self.theme_list.itemDoubleClicked.connect(lambda *_: self.on_apply())
         self.theme_list.setVisible(False)
         v2.addWidget(self.theme_list)
@@ -641,12 +677,16 @@ class MainWindow(QMainWindow):
     def _refresh_hotkey_texts(self) -> None:
         combo = self.engine.config.get("hotkey", "Ctrl+Alt+H")
         pretty = combo.replace("+", " + ")
+        q_combo = self.engine.config.get("quick_hotkey", "Ctrl+Alt+S")
+        q_pretty = q_combo.replace("+", " + ")
         secs = int(self.engine.config.get("hide_timeout_ms", 10000) / 1000)
         self.hint3.setText(
             f"按 {pretty} 隐藏指针，被挡住的提示立刻露出；移动鼠标、点击、再按一次或 {secs} 秒后自动恢复。"
         )
         if hasattr(self, "act_hide"):
             self.act_hide.setText(f"隐藏 / 恢复指针   ({pretty})")
+        if hasattr(self, "act_quick"):
+            self.act_quick.setText(f"快捷切换主题   ({q_pretty})")
         self._update_toggle_button()
 
     def _update_toggle_button(self) -> None:
@@ -661,6 +701,7 @@ class MainWindow(QMainWindow):
         themes = self.engine.themes()
         active = self.engine.config.get("active_theme")
         self.theme_count.setText(f"已安装 {len(themes)} 套")
+        self._refreshing_themes = True
         self.theme_list.blockSignals(True)
         self.theme_list.clear()
         keep = select_id or (self.current_theme_id() if not select_active else None)
@@ -674,6 +715,10 @@ class MainWindow(QMainWindow):
             )
             item = QListWidgetItem(desc)
             item.setData(Qt.ItemDataRole.UserRole, th["id"])
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Checked if self.engine.theme_in_quick(th["id"]) else Qt.CheckState.Unchecked
+            )
             first = self.themes_root_path(th["id"]) / "preview" / "00.png"
             if first.exists():
                 item.setIcon(QIcon(str(first)))
@@ -687,9 +732,11 @@ class MainWindow(QMainWindow):
             else:
                 target_row = 0
         self.theme_list.blockSignals(False)
+        self._refreshing_themes = False
         rows = max(1, min(3, len(themes)))
         self.theme_list.setFixedHeight(12 + 40 * rows)
         self.theme_list.setVisible(bool(themes))
+        self._refresh_quick_hint()
         if target_row >= 0:
             self.theme_list.setCurrentRow(target_row)
             self._on_theme_selected(self.theme_list.currentItem(), None)
@@ -701,6 +748,67 @@ class MainWindow(QMainWindow):
 
     def themes_root_path(self, theme_id: str) -> Path:
         return self.engine.themes_root / theme_id
+
+    # ------------------------------------------------------------------ 快捷切换主题
+    def _refresh_quick_hint(self) -> None:
+        ids = self.engine.quick_theme_ids()
+        total = len(self.engine.themes())
+        if total == 0:
+            text = "勾选主题参与轮换"
+        elif not ids:
+            text = "未勾选主题，快捷切换不可用"
+        else:
+            text = f"已勾选 {len(ids)}/{total} 套参与轮换"
+        self.quick_hint.setText(text)
+        self.quick_hint.setToolTip("在下方主题列表勾选要参与快捷切换的主题；按快捷键循环切换并保持当前指针大小")
+
+    def _on_theme_check_changed(self, _item: QListWidgetItem) -> None:
+        if self._refreshing_themes or self.readonly_ui:
+            return
+        ids: list[str] = []
+        for i in range(self.theme_list.count()):
+            it = self.theme_list.item(i)
+            if it.checkState() == Qt.CheckState.Checked:
+                ids.append(it.data(Qt.ItemDataRole.UserRole))
+        self.engine.set_quick_themes(ids)
+        self._refresh_quick_hint()
+
+    def quick_switch_theme(self) -> None:
+        """全局快捷键：按当前指针大小切到下一套参与轮换的主题。"""
+        if self.readonly_ui:
+            return
+        if self.engine.is_hidden:
+            self.show_status("指针隐藏中，先恢复指针再切换主题", error=True)
+            return
+        ids = self.engine.quick_theme_ids()
+        if not ids:
+            self.show_status("没有可切换的主题：请在主题列表勾选参与轮换的主题", error=True)
+            return
+        nxt = self.engine.next_quick_theme()
+        if not nxt:
+            return
+        px = int(self.engine.config.get("size_px") or self._slider_px())
+        px = max(16, min(256, px))
+        self._invalidate_builds()
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, msg = self.engine.apply_theme(nxt, px)
+        except Exception as exc:  # noqa: BLE001
+            ok, msg = False, f"切换主题失败：{exc}"
+        finally:
+            QApplication.restoreOverrideCursor()
+        if ok:
+            self._sync_slider_to_registry()
+        self.refresh_themes(select_id=nxt)
+        self._update_toggle_button()
+        if ok:
+            th = self.engine.theme(nxt) or {}
+            pos = ids.index(nxt) + 1 if nxt in ids else 1
+            self.show_status(
+                f"已切换「{th.get('scheme_name', nxt)}」 · {px} px · 轮换 {pos}/{len(ids)}"
+            )
+        else:
+            self.show_status(msg, error=True)
 
     def current_theme_id(self) -> str | None:
         it = self.theme_list.currentItem() if hasattr(self, "theme_list") else None
@@ -1006,9 +1114,13 @@ class MainWindow(QMainWindow):
             self.show_status(f"快捷键已更新为 {combo.replace('+', ' + ')}")
         return True
 
+    @staticmethod
+    def _normalize_combo(seq: str) -> str:
+        return seq.replace("PgUp", "PGUP").replace("PgDown", "PGDOWN").replace("PgDn", "PGDN")
+
     def on_save_hotkey(self) -> None:
         seq = self.key_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
-        combo = seq.replace("PgUp", "PGUP").replace("PgDown", "PGDOWN").replace("PgDn", "PGDN")
+        combo = self._normalize_combo(seq)
         if not combo:
             self.show_status("按下想用的组合键，例如 Ctrl + Alt + H", error=True)
             return
@@ -1019,6 +1131,37 @@ class MainWindow(QMainWindow):
             self.show_status("该快捷键不可用（需要至少一个修饰键，或已被其他程序占用）", error=True)
             self.key_edit.setKeySequence(QKeySequence.fromString(
                 self.engine.config.get("hotkey", "Ctrl+Alt+H"), QKeySequence.SequenceFormat.PortableText))
+
+    def _register_quick_hotkey(self, combo: str, initial: bool = False) -> bool:
+        old = self._quick_hotkey_thread
+        thread = HotkeyThread(combo, self._quick_bridge.triggered.emit)
+        ok = thread.start_and_wait()
+        if not ok:
+            err = thread.error or "热键注册失败"
+            if old is None:
+                self.show_status(f"主题切换快捷键不可用：{err}（可在界面修改）", error=True)
+            return False
+        if old is not None:
+            old.stop()
+        self._quick_hotkey_thread = thread
+        self._refresh_hotkey_texts()
+        if not initial:
+            self.show_status(f"主题切换快捷键已更新为 {combo.replace('+', ' + ')}")
+        return True
+
+    def on_save_quick_hotkey(self) -> None:
+        seq = self.quick_key_edit.keySequence().toString(QKeySequence.SequenceFormat.PortableText)
+        combo = self._normalize_combo(seq)
+        if not combo:
+            self.show_status("按下想用的组合键，例如 Ctrl + Alt + S", error=True)
+            return
+        if self._register_quick_hotkey(combo):
+            self.engine.config["quick_hotkey"] = combo
+            self.engine.save_config()
+        else:
+            self.show_status("该快捷键不可用（需要至少一个修饰键，或已被其他程序占用）", error=True)
+            self.quick_key_edit.setKeySequence(QKeySequence.fromString(
+                self.engine.config.get("quick_hotkey", "Ctrl+Alt+S"), QKeySequence.SequenceFormat.PortableText))
 
     # ------------------------------------------------------------------ 隐藏 / 恢复
     def toggle_hide(self) -> None:
@@ -1061,6 +1204,8 @@ class MainWindow(QMainWindow):
         act_open.triggered.connect(self.show_window)
         self.act_hide = QAction("隐藏 / 恢复指针", self)
         self.act_hide.triggered.connect(self.toggle_hide)
+        self.act_quick = QAction("快捷切换主题", self)
+        self.act_quick.triggered.connect(self.quick_switch_theme)
         act_restore = QAction("还原初始指针", self)
         act_restore.triggered.connect(self.on_restore)
         act_quit = QAction("退出", self)
@@ -1068,6 +1213,7 @@ class MainWindow(QMainWindow):
         menu.addAction(act_open)
         menu.addSeparator()
         menu.addAction(self.act_hide)
+        menu.addAction(self.act_quick)
         menu.addAction(act_restore)
         menu.addSeparator()
         menu.addAction(act_quit)
@@ -1100,8 +1246,12 @@ class MainWindow(QMainWindow):
         if not self._tray_tip_shown:
             self._tray_tip_shown = True
             combo = self.engine.config.get("hotkey", "Ctrl+Alt+H").replace("+", " + ")
-            self.tray.showMessage("CursorMagic 仍在托盘运行", f"按 {combo} 可随时隐藏指针；右键托盘图标可退出。",
-                                  QSystemTrayIcon.MessageIcon.Information, 3000)
+            q_combo = self.engine.config.get("quick_hotkey", "Ctrl+Alt+S").replace("+", " + ")
+            self.tray.showMessage(
+                "CursorMagic 仍在托盘运行",
+                f"按 {combo} 隐藏指针，按 {q_combo} 快捷切换主题；右键托盘图标可退出。",
+                QSystemTrayIcon.MessageIcon.Information, 3000,
+            )
 
     def shutdown(self) -> None:
         """退出前收尾：停止计时器、恢复指针和热键、等待后台生成结束。可重复调用。"""
@@ -1114,6 +1264,9 @@ class MainWindow(QMainWindow):
             if self._hotkey_thread is not None:
                 self._hotkey_thread.stop()
                 self._hotkey_thread = None
+            if self._quick_hotkey_thread is not None:
+                self._quick_hotkey_thread.stop()
+                self._quick_hotkey_thread = None
             w = self._build_worker
             if w is not None and w.isRunning():
                 w.wait(4000)

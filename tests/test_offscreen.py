@@ -234,10 +234,17 @@ def main() -> int:
         legacy = eng.build_sized("misono-mika", 48)
         ok(len(legacy) == 17, "legacy files-based theme still builds", len(legacy))
         win = ui.MainWindow(eng)
-        ok(len(threads) == 1 and threads[0].combo == "Ctrl+Alt+H", "hotkey registered")
+        ok(len(threads) == 2 and threads[0].combo == "Ctrl+Alt+H"
+           and threads[1].combo == "Ctrl+Alt+S", "hotkeys registered (hide + quick theme switch)",
+           [t.combo for t in threads])
         ok(win.theme_list.count() == 6 and win.theme_count.text() == "已安装 6 套", "6 themes listed")
         ok(win.current_theme()["scheme_name"] == "Shu Animated A", "first theme selected",
            win.current_theme()["scheme_name"])
+        ok(all(win.theme_list.item(i).checkState() == ui.Qt.CheckState.Checked
+               for i in range(win.theme_list.count())), "all themes checked for quick rotation by default")
+        ok(win.quick_hint.text() == "已勾选 6/6 套参与轮换", "quick hint counts all themes",
+           win.quick_hint.text())
+        ok(eng.quick_theme_ids() == [t["id"] for t in eng.themes()], "default rotation follows theme library")
 
         row_c = row_for(win, "shu-animated-c")
         win.theme_list.setCurrentRow(row_c)
@@ -349,16 +356,25 @@ def main() -> int:
         win.key_edit.setKeySequence(QKeySequence("Ctrl+Shift+F9"))
         win.on_save_hotkey()
         ok(eng.config["hotkey"] == "Ctrl+Shift+F9" and threads[-1].combo == "Ctrl+Shift+F9"
-           and len(threads) == 2 and threads[0].stopped, "hotkey updated", eng.config["hotkey"])
+           and len(threads) == 3 and threads[0].stopped and not threads[1].stopped,
+           "hotkey updated", eng.config["hotkey"])
+        win.quick_key_edit.setKeySequence(QKeySequence("Ctrl+Shift+F10"))
+        win.on_save_quick_hotkey()
+        ok(eng.config["quick_hotkey"] == "Ctrl+Shift+F10" and threads[-1].combo == "Ctrl+Shift+F10"
+           and len(threads) == 4 and threads[1].stopped and not threads[2].stopped,
+           "quick switch hotkey updated", eng.config["quick_hotkey"])
 
         # 删除正在使用的主题：先还原，再删除
         QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+        eng.set_quick_themes([t["id"] for t in eng.themes()])
         row_d = row_for(win, "shu-animated-d")
         win.theme_list.setCurrentRow(row_d)
         ok(win.current_theme()["id"] == "shu-animated-d", "D selected for delete")
         win.on_delete_theme()
         ok(not eng.theme("shu-animated-d") and eng.config["active_theme"] is None
            and ("del_scheme", "Shu Animated D") in CALLS, "active theme deleted after restore")
+        ok("shu-animated-d" not in (eng.config.get("quick_themes") or []),
+           "deleted theme removed from quick rotation", eng.config.get("quick_themes"))
         ok((tmp / "packs" / "Shu Animated D.zip").exists(), "deleted theme's pack kept in unified folder")
         ok(STATE["size"] == 48 and ("restore",) in CALLS and win.theme_list.count() == 5,
            "restored baseline on delete", (STATE["size"], win.theme_list.count()))
@@ -367,7 +383,8 @@ def main() -> int:
         ok(("acc_level", 2) in CALLS, "baseline acc cursor size restored", [c for c in CALLS if c[0] == "acc_level"])
 
         # 检测对话框：统一主题包文件夹里保留的 5 个包，已入库的 4 个标 already，被删的 D 可重新导入
-        cands = eng.detect_local(extra_dirs=[str(eng.packs_root)], include_default=False)
+        cands = eng.detect_local(extra_dirs=[str(eng.packs_root)], include_default=False,
+                                 include_system=False)
         ok(any(c["name"] == "Shu Animated D" and c["kind"] == "zip" and not c["already"] for c in cands),
            "detected deleted theme D pack as new candidate")
         ok(sum(1 for c in cands if c["kind"] == "zip") == 5, "detected 5 zips in unified folder")
@@ -391,6 +408,48 @@ def main() -> int:
         # 导入未在库主题（检测 Misono 新库测试在另一脚本）
         win.on_restore()
         ok(eng.config["active_theme"] is None and ("restore",) in CALLS, "restore initial OK")
+
+        # 快捷切换主题：勾选参与轮换的主题，热键循环应用（保持当前大小）
+        win.refresh_themes()
+        row_a = row_for(win, "shu-animated-a")
+        row_e = row_for(win, "shu-animated-e")
+        win.theme_list.item(row_a).setCheckState(ui.Qt.CheckState.Unchecked)
+        win.theme_list.item(row_e).setCheckState(ui.Qt.CheckState.Unchecked)
+        expected = [t["id"] for t in eng.themes() if t["id"] not in ("shu-animated-a", "shu-animated-e")]
+        ok(eng.quick_theme_ids() == expected and win.quick_hint.text() == "已勾选 3/5 套参与轮换",
+           "checkbox selection saved to quick rotation", (eng.quick_theme_ids(), win.quick_hint.text()))
+        win._quick_bridge.triggered.emit()  # 模拟全局快捷键触发
+        ok(eng.config["active_theme"] == "shu-animated-b" and eng.config["size_px"] == 48
+           and win.current_theme_id() == "shu-animated-b", "quick hotkey applies first checked theme B",
+           (eng.config["active_theme"], eng.config["size_px"], win.current_theme_id()))
+        ok("已切换「Shu Animated B」 · 48 px · 轮换 1/3" == win.status_label.text(),
+           "quick switch status", win.status_label.text())
+        win.quick_switch_theme()
+        ok(eng.config["active_theme"] == "shu-animated-c" and win.current_theme_id() == "shu-animated-c"
+           and "轮换 2/3" in win.status_label.text(), "quick switch advances to C", win.status_label.text())
+        win._quick_bridge.triggered.emit()
+        ok(eng.config["active_theme"] == "misono-mika" and win.current_theme_id() == "misono-mika"
+           and "Misono Mika" in win.status_label.text() and "轮换 3/3" in win.status_label.text(),
+           "quick switch advances to legacy files theme", win.status_label.text())
+        win._quick_bridge.triggered.emit()
+        ok(eng.config["active_theme"] == "shu-animated-b", "quick switch wraps around", eng.config["active_theme"])
+        # 全部取消勾选：给出提示且不改系统
+        for i in range(win.theme_list.count()):
+            win.theme_list.item(i).setCheckState(ui.Qt.CheckState.Unchecked)
+        ok(eng.quick_theme_ids() == [] and win.quick_hint.text() == "未勾选主题，快捷切换不可用",
+           "empty quick rotation hint", win.quick_hint.text())
+        before = eng.config["active_theme"]
+        win._quick_bridge.triggered.emit()
+        ok(eng.config["active_theme"] == before and "没有可切换的主题" in win.status_label.text(),
+           "empty selection blocks quick switch", win.status_label.text())
+        # 恢复默认“全部参与”
+        eng.config["quick_themes"] = None
+        eng.save_config()
+        win.refresh_themes()
+        ok(all(win.theme_list.item(i).checkState() == ui.Qt.CheckState.Checked
+               for i in range(win.theme_list.count()))
+           and win.quick_hint.text() == "已勾选 5/5 套参与轮换", "quick rotation reset to all",
+           win.quick_hint.text())
 
         # 从统一主题包文件夹重新导入被删的 D：包留在原处，不重复移动
         d_pack = tmp / "packs" / "Shu Animated D.zip"

@@ -93,6 +93,8 @@ def migrate_legacy_packs_dir(docs_dir: str | Path | None = None) -> bool:
 
 DEFAULT_CONFIG = {
     "hotkey": "Ctrl+Alt+H",
+    "quick_hotkey": "Ctrl+Alt+S",
+    "quick_themes": None,
     "hide_timeout_ms": 10000,
     "move_threshold_px": 4,
     "baseline_cursors": None,
@@ -215,6 +217,37 @@ class CursorEngine:
     def theme_root(self, theme_id: str) -> Path:
         return self.themes_root / theme_id
 
+    # ---------------- 快捷切换主题轮换 ----------------
+    def quick_theme_ids(self) -> list[str]:
+        """按主题库顺序返回参与快捷切换的主题 id；quick_themes=None 表示全部参与。"""
+        ids = [t["id"] for t in self.themes()]
+        raw = self.config.get("quick_themes")
+        if raw is None:
+            return ids
+        wanted = set(raw) if isinstance(raw, list) else set()
+        return [i for i in ids if i in wanted]
+
+    def theme_in_quick(self, theme_id: str) -> bool:
+        raw = self.config.get("quick_themes")
+        if raw is None:
+            return True
+        return isinstance(raw, list) and theme_id in raw
+
+    def set_quick_themes(self, ids: list[str]) -> None:
+        """显式设置参与快捷切换的主题（保持传入顺序去重）；空列表表示都不参与。"""
+        self.config["quick_themes"] = list(dict.fromkeys(str(i) for i in ids))
+        self.save_config()
+
+    def next_quick_theme(self) -> str | None:
+        """返回下一次快捷切换应应用的主题 id；当前不在轮换列表时从第一套开始。"""
+        ids = self.quick_theme_ids()
+        if not ids:
+            return None
+        active = self.active_theme()
+        if active in ids:
+            return ids[(ids.index(active) + 1) % len(ids)]
+        return ids[0]
+
     def install_zip(self, zip_path: str | Path) -> dict:
         """导入 zip 主题包：把原件移入统一主题包文件夹，再登记到主题库。"""
         return install_pack(zip_path, self.themes_root, self.packs_root)
@@ -235,6 +268,10 @@ class CursorEngine:
         except OSError:
             pass
         delete_theme(self.themes_root, theme_id)
+        raw = self.config.get("quick_themes")
+        if isinstance(raw, list) and theme_id in raw:
+            self.config["quick_themes"] = [i for i in raw if i != theme_id]
+            self.save_config()
         note = ""
         if th.get("pack"):
             note = f"；主题包仍保留在主题包文件夹（{th['pack']}）"
