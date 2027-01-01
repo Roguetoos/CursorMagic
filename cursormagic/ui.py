@@ -3,94 +3,145 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import (
+    QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal,
+)
 from PySide6.QtGui import (
-    QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPainterPath, QPen, QPixmap,
-    QPolygonF,
+    QAction, QColor, QDesktopServices, QFont, QFontMetrics, QIcon, QKeySequence, QPainter,
+    QPainterPath, QPen, QPixmap, QPolygonF,
 )
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QFrame, QHBoxLayout, QKeySequenceEdit, QLabel,
     QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSlider,
-    QSystemTrayIcon, QVBoxLayout, QWidget,
+    QStyle, QStyledItemDelegate, QStyleOptionViewItem, QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
 from . import __version__
 from .engine import NATIVE_SIZES, SIZE_STEPS, CursorEngine
 from .win32 import HotkeyThread
 
-# 比安奇绿（Bianchi Celeste）配色
-C_BG = "#F6F9F9"
+# ---------------------------------------------------------------------------
+# 设计系统（比安奇绿 Celeste Atelier）
+# 画布 #F3F7F6 · 卡片 #FFFFFF · 主色 Celeste #63C5C9 · 墨青 #0D4542
+# 圆角 18/16/12/10 · 间距 4 的倍数 · 对比度 ≥ 4.5:1
+# ---------------------------------------------------------------------------
+C_BG = "#F3F7F6"
 C_CARD = "#FFFFFF"
-C_BORDER = "#DDE9E8"
+C_SURFACE = "#FBFDFD"
+C_BORDER = "#DCE8E6"
+C_LINE = "#E7F0EF"
+C_TRACK = "#E2EDEC"
 C_CELESTE = "#63C5C9"
-C_DEEP = "#0E4F4C"
+C_CELESTE_DARK = "#3FA8AD"
+C_DEEP = "#0D4542"
+C_DEEP_HOVER = "#125C57"
 C_SOFT = "#E4F5F5"
-C_TEXT = "#17302F"
-C_MUTED = "#5F7776"
+C_TEXT = "#152B2A"
+C_MUTED = "#55706E"
+C_HINT = "#6B8482"
 C_WARN_BG = "#FBF1E3"
-C_WARN_FG = "#9A5B12"
-C_ERR = "#B0463C"
+C_WARN_FG = "#8F5510"
+C_ERR = "#A8423A"
+
+# 主题列表自定义行角色与行高
+ROLE_TITLE = int(Qt.ItemDataRole.UserRole) + 11
+ROLE_SUB = int(Qt.ItemDataRole.UserRole) + 12
+ROLE_ACTIVE = int(Qt.ItemDataRole.UserRole) + 13
+ROW_H = 58
 
 QSS = f"""
+* {{ outline: none; }}
 QWidget#root {{ background: {C_BG}; }}
-QLabel {{ color: {C_TEXT}; }}
-QLabel#title {{ font-size: 22px; font-weight: 700; color: {C_DEEP}; }}
-QLabel#subtitle {{ color: {C_MUTED}; font-size: 12px; }}
-QLabel#version {{ color: {C_DEEP}; background: {C_SOFT}; border: 1px solid #CBE9EA;
-                  border-radius: 9px; padding: 3px 10px; font-size: 11px; font-weight: 600; }}
-QFrame#card {{ background: {C_CARD}; border: 1px solid {C_BORDER}; border-radius: 14px; }}
-QLabel#cardTitle {{ font-size: 13px; font-weight: 600; color: {C_DEEP}; }}
-QLabel#muted {{ color: {C_MUTED}; font-size: 12px; }}
-QLabel#hint {{ color: #6C8483; font-size: 11px; }}
-QLabel#bigValue {{ font-size: 24px; font-weight: 700; color: {C_DEEP}; }}
-QLabel#badge {{ border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600;
-                background: {C_SOFT}; color: {C_DEEP}; border: 1px solid #CBE9EA; }}
+QLabel {{ color: {C_TEXT}; background: transparent; }}
+QLabel#title {{ font-size: 21px; font-weight: 700; color: {C_DEEP}; }}
+QLabel#subtitle {{ color: {C_MUTED}; font-size: 11px; }}
+QLabel#version {{ color: {C_MUTED}; background: #FFFFFF; border: 1px solid {C_BORDER};
+                  border-radius: 11px; padding: 4px 11px; font-size: 10px; font-weight: 600; }}
+QFrame#card {{ background: {C_CARD}; border: 1px solid {C_BORDER}; border-radius: 18px; }}
+QFrame#heroCard {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #FFFFFF, stop:1 #F8FCFC);
+                   border: 1px solid {C_BORDER}; border-radius: 18px; }}
+QFrame#previewHero {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #EDF8F8, stop:1 #F8FCFB);
+                      border: 1px solid #D6ECEC; border-radius: 16px; }}
+QFrame#hline {{ background: {C_LINE}; border: none; }}
+QLabel#cardTitle {{ font-size: 13px; font-weight: 700; color: {C_DEEP}; }}
+QLabel#muted {{ color: {C_MUTED}; font-size: 11px; }}
+QLabel#hint {{ color: {C_HINT}; font-size: 11px; }}
+QLabel#bigValue {{ font-family: "Bahnschrift", "Microsoft YaHei UI"; font-size: 36px; font-weight: 700;
+                   color: {C_DEEP}; }}
+QLabel#badge {{ border-radius: 10px; padding: 3px 10px; font-size: 10px; font-weight: 600;
+                background: {C_SOFT}; color: {C_DEEP}; border: 1px solid #C6E8E9; }}
 QLabel#badge[warn="true"] {{ background: {C_WARN_BG}; color: {C_WARN_FG}; border-color: #F0D9B5; }}
-QLabel#state {{ border-radius: 10px; padding: 3px 10px; font-size: 11px; font-weight: 600;
+QLabel#countPill {{ border-radius: 10px; padding: 3px 9px; font-size: 10px; font-weight: 600;
+                    background: #F1F7F6; color: {C_MUTED}; border: 1px solid {C_LINE}; }}
+QLabel#state {{ border-radius: 10px; padding: 3px 10px; font-size: 10px; font-weight: 600;
                 background: #EEF4F3; color: {C_MUTED}; border: 1px solid #E1ECEB; }}
 QLabel#state[hidden="true"] {{ background: {C_SOFT}; color: {C_DEEP}; border-color: {C_CELESTE}; }}
-QLabel#previewTile {{ background: #EEF8F8; border: 1px solid #D5EDEE; border-radius: 16px; }}
-QLabel#themeName {{ font-size: 15px; font-weight: 600; color: {C_DEEP}; }}
-QLabel#status {{ color: {C_MUTED}; font-size: 12px; }}
-QLabel#status[error="true"] {{ color: {C_ERR}; }}
-QListWidget {{ background: #FBFDFD; border: 1px solid #E3EFEE; border-radius: 10px; padding: 4px;
-               outline: none; font-size: 12px; color: {C_TEXT}; }}
-QListWidget::item {{ padding: 7px 9px; border-radius: 8px; color: {C_TEXT}; }}
-QListWidget::item:selected {{ background: {C_SOFT}; color: {C_DEEP}; }}
-QListWidget::item:hover {{ background: #F2FAFA; }}
-QPushButton {{ font-size: 13px; border-radius: 8px; padding: 8px 14px; }}
-QPushButton#primary {{ background: {C_DEEP}; color: #ffffff; border: 1px solid {C_DEEP}; font-weight: 600; }}
-QPushButton#primary:hover {{ background: #12615C; border-color: #12615C; }}
-QPushButton#primary:pressed {{ background: #0A3E3B; }}
+QLabel#activePill {{ border-radius: 9px; padding: 2px 8px; font-size: 10px; font-weight: 600;
+                     background: {C_SOFT}; color: {C_DEEP}; border: 1px solid #C6E8E9; }}
+QLabel#previewTile {{ background: #FFFFFF; border: 1px solid #D5ECEC; border-radius: 20px;
+                      color: {C_MUTED}; font-size: 18px; }}
+QLabel#themeName {{ font-size: 18px; font-weight: 700; color: {C_DEEP}; }}
+QLabel#status {{ color: {C_MUTED}; font-size: 11px; }}
+QLabel#status[error="true"] {{ color: {C_ERR}; font-weight: 600; }}
+QFrame#autoPill {{ background: #FFFFFF; border: 1px solid {C_BORDER}; border-radius: 15px; }}
+QFrame#autoPill[on="true"] {{ background: {C_SOFT}; border-color: #9FD8DA; }}
+QLabel#autoDot {{ background: #B9CBC9; border-radius: 4px; }}
+QLabel#autoDot[on="true"] {{ background: #14756F; }}
+QPushButton#autoStart {{ background: transparent; border: none; padding: 3px 4px 3px 0; font-size: 11px;
+                         font-weight: 600; color: {C_MUTED}; }}
+QPushButton#autoStart:hover {{ color: {C_DEEP}; }}
+QPushButton#autoStart[on="true"] {{ color: {C_DEEP}; }}
+QListWidget {{ background: transparent; border: none; padding: 0; outline: none; color: {C_TEXT}; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px 0 2px 0; }}
+QScrollBar::handle:vertical {{ background: #CFE3E2; min-height: 28px; border-radius: 4px; }}
+QScrollBar::handle:vertical:hover {{ background: #A9D4D6; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+QScrollBar:horizontal {{ height: 0; }}
+QPushButton {{ font-size: 12px; border-radius: 10px; padding: 8px 14px; }}
+QPushButton#primary {{ background: {C_DEEP}; color: #FFFFFF; border: 1px solid {C_DEEP}; font-weight: 600; }}
+QPushButton#primary:hover {{ background: {C_DEEP_HOVER}; border-color: {C_DEEP_HOVER}; }}
+QPushButton#primary:pressed {{ background: #093633; }}
+QPushButton#primary:focus {{ border: 1px solid {C_CELESTE}; }}
 QPushButton#primary:disabled {{ background: #B9D5D3; border-color: #B9D5D3; }}
-QPushButton#secondary {{ background: #ffffff; color: {C_DEEP}; border: 1px solid #CFE5E5; }}
+QPushButton#secondary {{ background: #FFFFFF; color: {C_DEEP}; border: 1px solid #CFE3E2; font-weight: 600; }}
 QPushButton#secondary:hover {{ background: #F0F9F9; border-color: {C_CELESTE}; }}
-QPushButton#ghost {{ background: transparent; color: {C_MUTED}; border: none; padding: 8px 8px; }}
-QPushButton#ghost:hover {{ color: {C_DEEP}; background: {C_SOFT}; border-radius: 8px; }}
-QPushButton#linkDanger {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px; padding: 2px 6px; }}
-QPushButton#linkDanger:hover {{ color: {C_ERR}; }}
-QPushButton#link {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px; padding: 2px 6px; }}
-QPushButton#link:hover {{ color: {C_DEEP}; }}
-QPushButton#toggle {{ background: {C_DEEP}; color: #ffffff; border: 1px solid {C_DEEP}; font-weight: 600; padding: 9px 18px; }}
-QPushButton#toggle:hover {{ background: #12615C; }}
-QPushButton#toggle[hidden="true"] {{ background: {C_CELESTE}; color: #08302E; border-color: {C_CELESTE}; }}
+QPushButton#secondary:pressed {{ background: #E3F4F4; }}
+QPushButton#secondary:focus {{ border: 1px solid {C_CELESTE}; }}
+QPushButton#ghost {{ background: transparent; color: {C_MUTED}; border: 1px solid transparent; font-weight: 600; }}
+QPushButton#ghost:hover {{ color: {C_DEEP}; background: {C_SOFT}; }}
+QPushButton#ghost:focus {{ border: 1px solid {C_CELESTE}; }}
+QPushButton#linkDanger {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px;
+                          padding: 3px 6px; border-radius: 7px; }}
+QPushButton#linkDanger:hover {{ color: {C_ERR}; background: #FBEFED; }}
+QPushButton#link {{ background: transparent; border: none; color: {C_MUTED}; font-size: 11px;
+                    padding: 3px 6px; border-radius: 7px; }}
+QPushButton#link:hover {{ color: {C_DEEP}; background: {C_SOFT}; }}
+QPushButton#toggle {{ background: {C_DEEP}; color: #FFFFFF; border: 1px solid {C_DEEP}; font-weight: 600;
+                      font-size: 13px; padding: 11px 18px; border-radius: 12px; }}
+QPushButton#toggle:hover {{ background: {C_DEEP_HOVER}; border-color: {C_DEEP_HOVER}; }}
+QPushButton#toggle:focus {{ border: 1px solid {C_CELESTE}; }}
+QPushButton#toggle[hidden="true"] {{ background: {C_CELESTE}; color: #06302E; border-color: {C_CELESTE}; }}
 QPushButton#toggle[hidden="true"]:hover {{ background: #55B8BC; }}
-QPushButton#autoStart {{ background: #ffffff; color: {C_MUTED}; border: 1px solid {C_BORDER};
-                         border-radius: 9px; padding: 4px 10px; font-size: 11px; font-weight: 600; }}
-QPushButton#autoStart:hover {{ color: {C_DEEP}; border-color: {C_CELESTE}; }}
-QPushButton#autoStart[on="true"] {{ background: {C_SOFT}; color: {C_DEEP}; border-color: {C_CELESTE}; }}
-QSlider::groove:horizontal {{ height: 6px; background: #DCEBEA; border-radius: 3px; }}
-QSlider::sub-page:horizontal {{ background: {C_CELESTE}; border-radius: 3px; }}
-QSlider::handle:horizontal {{ width: 16px; height: 16px; margin: -6px 0; border-radius: 9px;
-                              background: #ffffff; border: 2px solid {C_DEEP}; }}
-QSlider::handle:horizontal:hover {{ background: {C_SOFT}; }}
-QKeySequenceEdit {{ background: #ffffff; border: 1px solid #D5E5E4; border-radius: 8px;
-                    padding: 5px 8px; font-size: 13px; font-weight: 600; color: {C_DEEP}; }}
-QKeySequenceEdit:focus {{ border-color: {C_CELESTE}; }}
-QMenu {{ background: #ffffff; border: 1px solid {C_BORDER}; padding: 4px; }}
-QMenu::item {{ padding: 6px 22px 6px 12px; border-radius: 6px; color: {C_TEXT}; }}
+QSlider#sizeSlider::groove:horizontal {{ height: 8px; background: {C_TRACK}; border-radius: 4px; }}
+QSlider#sizeSlider::sub-page:horizontal {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                                           stop:0 #8FD8DB, stop:1 {C_CELESTE_DARK}); border-radius: 4px; }}
+QSlider#sizeSlider::add-page:horizontal {{ background: {C_TRACK}; border-radius: 4px; }}
+QSlider#sizeSlider::handle:horizontal {{ width: 22px; height: 22px; margin: -7px 0; border-radius: 11px;
+                                         background: #FFFFFF; border: 2px solid {C_DEEP}; }}
+QSlider#sizeSlider::handle:horizontal:hover {{ background: {C_SOFT}; }}
+QSlider#sizeSlider::handle:horizontal:pressed {{ background: #C9EBEC; }}
+QKeySequenceEdit {{ background: #FFFFFF; border: 1px solid #D3E5E4; border-radius: 9px;
+                    padding: 4px 6px; font-family: "Cascadia Mono", "Consolas", "Microsoft YaHei UI";
+                    font-size: 12px; font-weight: 600; color: {C_DEEP}; }}
+QKeySequenceEdit:focus {{ border: 1px solid {C_CELESTE}; }}
+QKeySequenceEdit QLineEdit {{ border: none; background: transparent; color: {C_DEEP}; font-weight: 600; }}
+QMenu {{ background: #FFFFFF; border: 1px solid {C_BORDER}; padding: 5px; border-radius: 10px; }}
+QMenu::item {{ padding: 7px 22px 7px 12px; border-radius: 7px; color: {C_TEXT}; }}
 QMenu::item:selected {{ background: {C_SOFT}; color: {C_DEEP}; }}
+QMenu::separator {{ height: 1px; background: {C_LINE}; margin: 5px 8px; }}
 QDialog {{ background: {C_BG}; }}
+QToolTip {{ background: {C_DEEP}; color: #FFFFFF; border: none; padding: 6px 8px; font-size: 11px; }}
 """
 
 
@@ -141,13 +192,212 @@ def make_app_icon(size: int = 64) -> QIcon:
     return QIcon(pm)
 
 
+def _draw_checkbox(p: QPainter, box: QRectF, checked: bool) -> None:
+    """手绘圆角复选框（勾选：墨青底 + 白色对勾；未选：白底细边）。"""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    r = box.adjusted(0.8, 0.8, -0.8, -0.8)
+    if checked:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(C_DEEP))
+        p.drawRoundedRect(r, 5.5, 5.5)
+        pen = QPen(QColor("#FFFFFF"), 1.9)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        path = QPainterPath()
+        path.moveTo(r.left() + 4.3, r.center().y() + 0.4)
+        path.lineTo(r.left() + 7.6, r.bottom() - 4.6)
+        path.lineTo(r.right() - 4.2, r.top() + 4.8)
+        p.drawPath(path)
+    else:
+        p.setPen(QPen(QColor("#BFD5D4"), 1.4))
+        p.setBrush(QColor("#FFFFFF"))
+        p.drawRoundedRect(r, 5.5, 5.5)
+    p.restore()
+
+
+def _row_palette(option: QStyleOptionViewItem) -> tuple[QColor, QColor]:
+    selected = bool(option.state & QStyle.StateFlag.State_Selected)
+    hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+    if selected:
+        return QColor("#E4F4F4"), QColor("#9BD6D9")
+    if hover:
+        return QColor("#F4FAFA"), QColor("#D9ECEB")
+    return QColor("#FBFDFD"), QColor("#E7F0EF")
+
+
+def _draw_pill(p: QPainter, rect: QRectF, text: str, bg: str, fg: str, border: str) -> None:
+    p.save()
+    p.setPen(QPen(QColor(border), 1))
+    p.setBrush(QColor(bg))
+    p.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+    f = QFont(p.font())
+    f.setPixelSize(10)
+    f.setWeight(QFont.Weight.DemiBold)
+    p.setFont(f)
+    p.setPen(QColor(fg))
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+    p.restore()
+
+
+def _checkbox_hit(rect: QRect, pos) -> bool:
+    return QRectF(rect.left() + 4, rect.top() + 4, 38, max(24, rect.height() - 8)).contains(pos)
+
+
+class ThemeRowDelegate(QStyledItemDelegate):
+    """主题库列表行：复选框 + 图标瓷片 + 名称/元信息 + 「使用中」胶囊。"""
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        return QSize(0, ROW_H)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(option.rect).adjusted(1, 3, -1, -3)
+        bg, border = _row_palette(option)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(r, 12, 12)
+
+        chk = QRectF(r.left() + 14, r.center().y() - 9, 18, 18)
+        checked = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value
+        _draw_checkbox(painter, chk, checked)
+
+        tile = QRectF(r.left() + 44, r.center().y() - 18, 36, 36)
+        painter.setPen(QPen(QColor("#DCECEB"), 1))
+        painter.setBrush(QColor("#F1F8F8"))
+        painter.drawRoundedRect(tile, 10, 10)
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QIcon) and not icon.isNull():
+            icon.paint(painter, tile.adjusted(4, 4, -4, -4).toRect(), Qt.AlignmentFlag.AlignCenter)
+
+        x_text = r.left() + 92
+        right = r.right() - 14
+        title = str(index.data(ROLE_TITLE) or "")
+        sub = str(index.data(ROLE_SUB) or "")
+        active = bool(index.data(ROLE_ACTIVE))
+
+        f = QFont(painter.font())
+        f.setPixelSize(13)
+        f.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(f)
+        pill_w = 0
+        if active:
+            f2 = QFont(painter.font())
+            f2.setPixelSize(10)
+            f2.setWeight(QFont.Weight.DemiBold)
+            pill_w = QFontMetrics(f2).horizontalAdvance("使用中") + 16
+        max_title = max(40.0, right - x_text - (pill_w + 8 if active else 0))
+        title_txt = fm.elidedText(title, Qt.TextElideMode.ElideRight, int(max_title))
+        painter.setFont(f)
+        painter.setPen(QColor(C_DEEP))
+        painter.drawText(QRectF(x_text, r.top() + 8, max_title, 19),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title_txt)
+        if active:
+            tw = fm.horizontalAdvance(title_txt)
+            pill = QRectF(x_text + tw + 8, r.top() + 9, pill_w, 18)
+            _draw_pill(painter, pill, "使用中", "#D9F1F1", C_DEEP, "#BFE4E6")
+
+        f3 = QFont(painter.font())
+        f3.setPixelSize(11)
+        f3.setWeight(QFont.Weight.Normal)
+        painter.setFont(f3)
+        painter.setPen(QColor(C_MUTED))
+        fm3 = QFontMetrics(f3)
+        sub_txt = fm3.elidedText(sub, Qt.TextElideMode.ElideRight, int(max(40.0, right - x_text)))
+        painter.drawText(QRectF(x_text, r.top() + 29, right - x_text, 17),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_txt)
+        painter.restore()
+
+    def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802
+        if (event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+                and _checkbox_hit(option.rect, event.position())):
+            checked = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value
+            model.setData(index, Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked,
+                          Qt.ItemDataRole.CheckStateRole)
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
+class CandidateDelegate(QStyledItemDelegate):
+    """检测对话框候选行：复选框 + 名称 + 来源/角色/尺寸 + 「已在库中」胶囊。"""
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        return QSize(0, ROW_H)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        c = index.data(Qt.ItemDataRole.UserRole) or {}
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        r = QRectF(option.rect).adjusted(1, 3, -1, -3)
+        bg, border = _row_palette(option)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(bg)
+        painter.drawRoundedRect(r, 12, 12)
+
+        chk = QRectF(r.left() + 14, r.center().y() - 9, 18, 18)
+        checked = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value
+        _draw_checkbox(painter, chk, checked)
+
+        x_text = r.left() + 46
+        right = r.right() - 14
+        already = bool(c.get("already"))
+        badge_w = 0
+        if already:
+            f2 = QFont(painter.font())
+            f2.setPixelSize(10)
+            f2.setWeight(QFont.Weight.DemiBold)
+            badge_w = QFontMetrics(f2).horizontalAdvance("已在库中") + 16
+
+        title = str(c.get("name", ""))
+        sizes = c.get("sizes") or []
+        size_txt = "/".join(str(s) for s in sizes) if sizes else "?"
+        sub = f"{c.get('source_label', '')} · {c.get('role_count', 0)}/17 类 · {size_txt} px"
+
+        f = QFont(painter.font())
+        f.setPixelSize(13)
+        f.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(f)
+        max_title = max(40.0, right - x_text - (badge_w + 8 if already else 0))
+        title_txt = fm.elidedText(title, Qt.TextElideMode.ElideRight, int(max_title))
+        painter.setFont(f)
+        painter.setPen(QColor(C_DEEP))
+        painter.drawText(QRectF(x_text, r.top() + 8, max_title, 19),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title_txt)
+        if already:
+            _draw_pill(painter, QRectF(right - badge_w, r.top() + 9, badge_w, 18),
+                       "已在库中", C_WARN_BG, C_WARN_FG, "#F0D9B5")
+
+        f3 = QFont(painter.font())
+        f3.setPixelSize(11)
+        f3.setWeight(QFont.Weight.Normal)
+        painter.setFont(f3)
+        painter.setPen(QColor(C_MUTED))
+        fm3 = QFontMetrics(f3)
+        sub_txt = fm3.elidedText(sub, Qt.TextElideMode.ElideRight, int(max(40.0, right - x_text)))
+        painter.drawText(QRectF(x_text, r.top() + 29, right - x_text, 17),
+                         Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, sub_txt)
+        painter.restore()
+
+    def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802
+        if (event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
+                and _checkbox_hit(option.rect, event.position())):
+            checked = index.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.Checked.value
+            model.setData(index, Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked,
+                          Qt.ItemDataRole.CheckStateRole)
+            return True
+        return super().editorEvent(event, model, option, index)
+
+
 class PreviewTile(QLabel):
     """按 .ani 帧率轮播主题预览。"""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("previewTile")
-        self.setFixedSize(96, 96)
+        self.setFixedSize(112, 112)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._frames: list[QPixmap] = []
         self._scaled: list[QPixmap] = []
@@ -156,7 +406,7 @@ class PreviewTile(QLabel):
         self._timer.timeout.connect(self._next)
         self.setText("—")
 
-    def set_frames(self, paths: list[str], ms: int = 83, size: int = 72) -> None:
+    def set_frames(self, paths: list[str], ms: int = 83, size: int = 80) -> None:
         self._timer.stop()
         self._frames, self._scaled, self._idx = [], [], 0
         for p in paths:
@@ -183,13 +433,14 @@ class PreviewTile(QLabel):
 
 
 class ScaleBar(QWidget):
-    """滑块下方的刻度条：高亮原生档位，标注常用像素值。"""
+    """滑块下方的刻度条：原生档位高亮、常用像素值标注、当前值加重。"""
 
     def __init__(self, steps: list[int], native: list[int] | None = None, parent=None):
         super().__init__(parent)
         self._steps = steps
         self._native: set[int] = set(native or [])
-        self.setFixedHeight(28)
+        self._value: int | None = None
+        self.setFixedHeight(30)
 
     def set_native(self, native: list[int]) -> None:
         native_set = set(int(x) for x in (native or []))
@@ -197,25 +448,36 @@ class ScaleBar(QWidget):
             self._native = native_set
             self.update()
 
+    def set_value(self, px: int) -> None:
+        px = int(px)
+        if self._value != px:
+            self._value = px
+            self.update()
+
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w, n = self.width(), len(self._steps)
-        left, right, y = 8.0, 8.0, 6.0
-        font = p.font()
-        font.setPointSizeF(8.0)
-        p.setFont(font)
+        left, right, y = 12.0, 12.0, 5.0
+        base_font = QFont(p.font())
+        base_font.setPixelSize(10)
         labels = {0, 2, 4, 6, 10, 14}
         for i, px in enumerate(self._steps):
             x = left + (w - left - right) * i / max(1, n - 1)
             nat = px in self._native
-            p.setPen(QPen(QColor(C_CELESTE if nat else "#D3E5E4"), 2.0 if nat else 1.0))
+            cur = px == self._value
+            tick_pen = QPen(QColor(C_CELESTE_DARK if nat or cur else "#CFE3E2"), 2.4 if (nat or cur) else 1.4)
+            tick_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(tick_pen)
             p.drawLine(QPointF(x, y - 2), QPointF(x, y + 3))
             if i in labels:
-                p.setPen(QColor(C_MUTED))
+                font = QFont(base_font)
+                font.setWeight(QFont.Weight.DemiBold if cur else QFont.Weight.Normal)
+                p.setFont(font)
+                p.setPen(QColor(C_DEEP if cur else (C_MUTED if nat else "#7F9694")))
                 txt = str(px)
                 tw = p.fontMetrics().horizontalAdvance(txt)
-                p.drawText(QPointF(x - tw / 2, 22), txt)
+                p.drawText(QPointF(x - tw / 2, 24), txt)
         p.end()
 
 
@@ -235,10 +497,11 @@ class DetectDialog(QDialog):
         self._checked: dict[str, bool] = {}
         self.selected_candidates: list[dict] = []
         self.setWindowTitle("检测本机指针主题")
-        self.resize(680, 460)
+        self.resize(700, 520)
+        self.setMinimumSize(600, 420)
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setContentsMargins(24, 20, 24, 18)
         lay.setSpacing(10)
         t = QLabel("检测本机指针主题")
         t.setObjectName("title")
@@ -253,6 +516,11 @@ class DetectDialog(QDialog):
         lay.addWidget(self.info)
 
         self.list = QListWidget()
+        self.list.setObjectName("detectList")
+        self.list.setItemDelegate(CandidateDelegate(self.list))
+        self.list.setMouseTracking(True)
+        self.list.setUniformItemSizes(True)
+        self.list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.list.itemChanged.connect(self._on_item_changed)
         lay.addWidget(self.list, 1)
 
@@ -298,7 +566,7 @@ class DetectDialog(QDialog):
             checked = self._checked.get(c["key"], not c.get("already"))
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
             item.setToolTip(c.get("path", ""))
-            item.setSizeHint(QSize(0, 34))
+            item.setSizeHint(QSize(0, ROW_H))
             self.list.addItem(item)
         self.list.blockSignals(False)
         self.info.setText(f"找到 {len(candidates)} 个候选主题；勾选要加入主题库的项")
@@ -349,7 +617,8 @@ class MainWindow(QMainWindow):
         self.readonly_ui = readonly_ui
         self.setWindowTitle(f"CursorMagic V{__version__}")
         self.setWindowIcon(make_app_icon(64))
-        self.resize(780, 760)
+        self.resize(980, 596)
+        self.setMinimumSize(960, 580)
         self.setAcceptDrops(True)
         self._syncing = False
         self._refreshing_themes = False
@@ -413,56 +682,86 @@ class MainWindow(QMainWindow):
         root.setObjectName("root")
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(22, 18, 22, 12)
-        outer.setSpacing(12)
+        outer.setContentsMargins(26, 20, 26, 14)
+        outer.setSpacing(14)
 
-        # 顶部标题
+        # ---------- 顶部：品牌 + 开机自启胶囊 + 版本 ----------
         header = QHBoxLayout()
+        header.setSpacing(10)
+        logo = QLabel()
+        logo.setObjectName("logo")
+        logo.setFixedSize(36, 36)
+        logo.setPixmap(make_app_icon(72).pixmap(36, 36))
+        header.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
         titles = QVBoxLayout()
-        titles.setSpacing(2)
+        titles.setSpacing(1)
         t = QLabel("CursorMagic")
         t.setObjectName("title")
-        st = QLabel("指针大小 · 主题 · 一键隐藏")
+        st = QLabel("指针大小 · 主题库 · 快捷隐藏")
         st.setObjectName("subtitle")
         titles.addWidget(t)
         titles.addWidget(st)
         header.addLayout(titles)
         header.addStretch(1)
+        self._auto_wrap = QFrame()
+        self._auto_wrap.setObjectName("autoPill")
+        self._auto_wrap.setFixedHeight(32)
+        aw = QHBoxLayout(self._auto_wrap)
+        aw.setContentsMargins(12, 0, 8, 0)
+        aw.setSpacing(6)
+        self._auto_dot = QLabel()
+        self._auto_dot.setObjectName("autoDot")
+        self._auto_dot.setFixedSize(8, 8)
+        aw.addWidget(self._auto_dot, 0, Qt.AlignmentFlag.AlignVCenter)
         self.btn_autostart = QPushButton("")
         self.btn_autostart.setObjectName("autoStart")
         self.btn_autostart.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_autostart.clicked.connect(self.on_toggle_autostart)
-        header.addWidget(self.btn_autostart, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addSpacing(6)
+        aw.addWidget(self.btn_autostart, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addWidget(self._auto_wrap, 0, Qt.AlignmentFlag.AlignVCenter)
+        header.addSpacing(2)
         ver = QLabel(f"V{__version__}")
         ver.setObjectName("version")
-        header.addWidget(ver, 0, Qt.AlignmentFlag.AlignTop)
+        header.addWidget(ver, 0, Qt.AlignmentFlag.AlignVCenter)
         outer.addLayout(header)
 
-        # ---- 卡片 1：指针大小 ----
+        # ---------- 双栏主体：左（大小 + 隐藏）/ 右（主题库）----------
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        left_col = QVBoxLayout()
+        left_col.setSpacing(16)
+        left_wrap = QWidget()
+        left_wrap.setObjectName("leftCol")
+        left_wrap.setFixedWidth(318)
+        left_wrap.setLayout(left_col)
+
+        # ---- 卡片 1：指针大小（主视觉）----
         card1 = QFrame()
-        card1.setObjectName("card")
+        card1.setObjectName("heroCard")
         v1 = QVBoxLayout(card1)
-        v1.setContentsMargins(18, 14, 18, 12)
-        v1.setSpacing(6)
+        v1.setContentsMargins(18, 15, 18, 14)
+        v1.setSpacing(8)
         row = QHBoxLayout()
         ct = QLabel("指针大小")
         ct.setObjectName("cardTitle")
         row.addWidget(ct)
-        row.addSpacing(8)
+        row.addSpacing(6)
         self.badge = QLabel("原生高清")
         self.badge.setObjectName("badge")
         row.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
         row.addStretch(1)
-        self.size_value = QLabel("48 px")
-        self.size_value.setObjectName("bigValue")
-        row.addWidget(self.size_value)
         v1.addLayout(row)
 
+        self.size_value = QLabel("48 px")
+        self.size_value.setObjectName("bigValue")
+        v1.addWidget(self.size_value)
+
         self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setObjectName("sizeSlider")
         self.slider.setRange(0, len(SIZE_STEPS) - 1)
         self.slider.setSingleStep(1)
         self.slider.setPageStep(1)
+        self.slider.setMinimumHeight(28)
         self.slider.valueChanged.connect(self._on_slider_changed)
         v1.addWidget(self.slider)
 
@@ -473,18 +772,22 @@ class MainWindow(QMainWindow):
         self.size_hint.setObjectName("hint")
         self.size_hint.setWordWrap(True)
         v1.addWidget(self.size_hint)
-        outer.addWidget(card1)
+        left_col.addWidget(card1)
 
         # ---- 卡片 2：指针主题 ----
         card2 = QFrame()
         card2.setObjectName("card")
         v2 = QVBoxLayout(card2)
-        v2.setContentsMargins(18, 14, 18, 14)
-        v2.setSpacing(8)
+        v2.setContentsMargins(18, 15, 18, 16)
+        v2.setSpacing(12)
         row2 = QHBoxLayout()
-        ct2 = QLabel("指针主题")
+        row2.setSpacing(8)
+        ct2 = QLabel("主题库")
         ct2.setObjectName("cardTitle")
         row2.addWidget(ct2)
+        self.theme_count = QLabel("已安装 0 套")
+        self.theme_count.setObjectName("countPill")
+        row2.addWidget(self.theme_count, 0, Qt.AlignmentFlag.AlignVCenter)
         row2.addStretch(1)
         self.btn_packs = QPushButton("主题包文件夹")
         self.btn_packs.setObjectName("link")
@@ -498,20 +801,28 @@ class MainWindow(QMainWindow):
         self.btn_delete_theme.setToolTip("从主题库移除条目和尺寸缓存；主题包仍保留在统一主题包文件夹")
         self.btn_delete_theme.clicked.connect(self.on_delete_theme)
         row2.addWidget(self.btn_delete_theme)
-        self.theme_count = QLabel("已安装 0 套")
-        self.theme_count.setObjectName("muted")
-        row2.addWidget(self.theme_count)
         v2.addLayout(row2)
 
-        body = QHBoxLayout()
-        body.setSpacing(14)
+        hero = QFrame()
+        hero.setObjectName("previewHero")
+        hv = QHBoxLayout(hero)
+        hv.setContentsMargins(14, 14, 16, 14)
+        hv.setSpacing(14)
         self.preview = PreviewTile()
-        body.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignTop)
+        hv.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignVCenter)
         info = QVBoxLayout()
-        info.setSpacing(4)
+        info.setSpacing(6)
+        name_row = QHBoxLayout()
+        name_row.setSpacing(8)
         self.theme_name = QLabel("还没有主题")
         self.theme_name.setObjectName("themeName")
-        info.addWidget(self.theme_name)
+        name_row.addWidget(self.theme_name)
+        self.active_pill = QLabel("使用中")
+        self.active_pill.setObjectName("activePill")
+        self.active_pill.setVisible(False)
+        name_row.addWidget(self.active_pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        name_row.addStretch(1)
+        info.addLayout(name_row)
         self.theme_meta = QLabel("点「导入包…」或「检测本机…」添加主题")
         self.theme_meta.setObjectName("muted")
         self.theme_meta.setWordWrap(True)
@@ -545,18 +856,18 @@ class MainWindow(QMainWindow):
         btns.addWidget(self.btn_restore)
         btns.addStretch(1)
         info.addLayout(btns)
-        body.addLayout(info, 1)
-        v2.addLayout(body)
+        hv.addLayout(info, 1)
+        v2.addWidget(hero)
 
         # 快捷切换：热键 + 勾选参与轮换的主题
         quick_row = QHBoxLayout()
-        quick_row.setSpacing(6)
+        quick_row.setSpacing(8)
         quick_cap = QLabel("快捷切换")
         quick_cap.setObjectName("muted")
         quick_cap.setToolTip("按一次全局快捷键，按当前指针大小切换到下一套已勾选的主题")
         quick_row.addWidget(quick_cap)
         self.quick_key_edit = QKeySequenceEdit()
-        self.quick_key_edit.setFixedWidth(150)
+        self.quick_key_edit.setFixedSize(132, 34)
         self.quick_key_edit.setToolTip("主题快捷切换热键（全局有效，保留当前指针大小）")
         try:
             self.quick_key_edit.setMaximumSequenceLength(1)
@@ -567,6 +878,7 @@ class MainWindow(QMainWindow):
         quick_row.addWidget(self.quick_key_edit)
         self.btn_save_quick_key = QPushButton("保存")
         self.btn_save_quick_key.setObjectName("secondary")
+        self.btn_save_quick_key.setFixedHeight(34)
         self.btn_save_quick_key.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_quick_key.setToolTip("保存主题快捷切换热键")
         self.btn_save_quick_key.clicked.connect(self.on_save_quick_hotkey)
@@ -578,21 +890,29 @@ class MainWindow(QMainWindow):
         v2.addLayout(quick_row)
 
         self.theme_list = QListWidget()
-        self.theme_list.setIconSize(QSize(26, 26))
+        self.theme_list.setObjectName("themeList")
+        self.theme_list.setIconSize(QSize(28, 28))
+        self.theme_list.setItemDelegate(ThemeRowDelegate(self.theme_list))
+        self.theme_list.setMouseTracking(True)
+        self.theme_list.setUniformItemSizes(True)
+        self.theme_list.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.theme_list.setToolTip("勾选复选框的主题会加入快捷切换轮换；双击应用主题")
         self.theme_list.currentItemChanged.connect(self._on_theme_selected)
         self.theme_list.itemChanged.connect(self._on_theme_check_changed)
         self.theme_list.itemDoubleClicked.connect(lambda *_: self.on_apply())
         self.theme_list.setVisible(False)
         v2.addWidget(self.theme_list)
-        outer.addWidget(card2)
+
+        cols.addWidget(left_wrap, 0, Qt.AlignmentFlag.AlignTop)
+        cols.addWidget(card2, 1, Qt.AlignmentFlag.AlignTop)
+        outer.addLayout(cols, 1)
 
         # ---- 卡片 3：隐藏指针 ----
         card3 = QFrame()
         card3.setObjectName("card")
         v3 = QVBoxLayout(card3)
-        v3.setContentsMargins(18, 14, 18, 14)
-        v3.setSpacing(8)
+        v3.setContentsMargins(18, 15, 18, 16)
+        v3.setSpacing(10)
         row3 = QHBoxLayout()
         ct3 = QLabel("隐藏指针")
         ct3.setObjectName("cardTitle")
@@ -614,7 +934,7 @@ class MainWindow(QMainWindow):
         hk_cap.setObjectName("muted")
         hk_row.addWidget(hk_cap)
         self.key_edit = QKeySequenceEdit()
-        self.key_edit.setFixedWidth(180)
+        self.key_edit.setFixedSize(138, 34)
         try:
             self.key_edit.setMaximumSequenceLength(1)
         except Exception:
@@ -624,20 +944,24 @@ class MainWindow(QMainWindow):
         hk_row.addWidget(self.key_edit)
         self.btn_save_key = QPushButton("保存")
         self.btn_save_key.setObjectName("secondary")
+        self.btn_save_key.setFixedHeight(34)
         self.btn_save_key.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_save_key.clicked.connect(self.on_save_hotkey)
         hk_row.addWidget(self.btn_save_key)
         hk_row.addStretch(1)
+        v3.addLayout(hk_row)
+
         self.btn_toggle = QPushButton("立即隐藏指针")
         self.btn_toggle.setObjectName("toggle")
         self.btn_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_toggle.clicked.connect(self.toggle_hide)
-        hk_row.addWidget(self.btn_toggle)
-        v3.addLayout(hk_row)
-        outer.addWidget(card3)
+        v3.addWidget(self.btn_toggle)
+        left_col.addWidget(card3)
+        left_col.addStretch(1)
 
         # 底部状态栏
         foot = QHBoxLayout()
+        foot.setSpacing(10)
         self.status_label = QLabel("")
         self.status_label.setObjectName("status")
         self.status_label.setMinimumHeight(18)
@@ -646,7 +970,6 @@ class MainWindow(QMainWindow):
         foot_tip.setObjectName("muted")
         foot.addWidget(foot_tip)
         outer.addLayout(foot)
-        outer.addStretch(1)
         self._refresh_hotkey_texts()
         self._refresh_autostart()
 
@@ -666,6 +989,9 @@ class MainWindow(QMainWindow):
             "点击开启：登录 Windows 后自动在托盘运行并校准已应用的指针（只写当前用户注册表，免管理员）"
         )
         _set_prop(self.btn_autostart, "on", "true" if on else "false")
+        if hasattr(self, "_auto_wrap"):
+            _set_prop(self._auto_wrap, "on", "true" if on else "false")
+            _set_prop(self._auto_dot, "on", "true" if on else "false")
 
     def on_toggle_autostart(self) -> None:
         if self.readonly_ui:
@@ -715,6 +1041,14 @@ class MainWindow(QMainWindow):
             )
             item = QListWidgetItem(desc)
             item.setData(Qt.ItemDataRole.UserRole, th["id"])
+            item.setData(ROLE_TITLE, th["scheme_name"])
+            missing = th.get("missing") or []
+            sub = (f"{len(th.get('roles', []))}/17 类 · {th.get('frames', 0)} 帧"
+                   f" · {len(sizes)} 档尺寸")
+            if missing:
+                sub += f" · 缺 {len(missing)} 类"
+            item.setData(ROLE_SUB, sub)
+            item.setData(ROLE_ACTIVE, bool(th["id"] == active))
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
                 Qt.CheckState.Checked if self.engine.theme_in_quick(th["id"]) else Qt.CheckState.Unchecked
@@ -722,7 +1056,8 @@ class MainWindow(QMainWindow):
             first = self.themes_root_path(th["id"]) / "preview" / "00.png"
             if first.exists():
                 item.setIcon(QIcon(str(first)))
-            item.setSizeHint(QSize(0, 40))
+            item.setToolTip(f"{th['scheme_name']}\n勾选：参与快捷切换轮换 · 双击：应用")
+            item.setSizeHint(QSize(0, ROW_H))
             self.theme_list.addItem(item)
             if (select_id and th["id"] == select_id) or (not select_id and keep and th["id"] == keep):
                 target_row = i
@@ -734,7 +1069,7 @@ class MainWindow(QMainWindow):
         self.theme_list.blockSignals(False)
         self._refreshing_themes = False
         rows = max(1, min(3, len(themes)))
-        self.theme_list.setFixedHeight(12 + 40 * rows)
+        self.theme_list.setFixedHeight(8 + ROW_H * rows)
         self.theme_list.setVisible(bool(themes))
         self._refresh_quick_hint()
         if target_row >= 0:
@@ -743,6 +1078,7 @@ class MainWindow(QMainWindow):
         else:
             self.preview.set_frames([])
             self.theme_name.setText("还没有主题")
+            self.active_pill.setVisible(False)
             self.theme_meta.setText("点「导入包…」或「检测本机…」添加主题")
             self._update_badge()
 
@@ -825,19 +1161,18 @@ class MainWindow(QMainWindow):
         tid = th["id"]
         active = self.engine.config.get("active_theme") == tid
         self.theme_name.setText(th["scheme_name"])
+        self.active_pill.setVisible(active)
         sizes = th.get("sizes") or []
         frames = th.get("frames", 0)
         ms = th.get("frame_ms", 83)
         bits = [
             f"{len(th.get('roles', []))}/17 类",
             (f"{frames} 帧 · {ms * max(frames, 1) / 1000:.1f} 秒循环" if frames else "静态指针"),
-            ("尺寸 " + "/".join(str(s) for s in sizes) + " px" if sizes else "尺寸未知"),
+            ("尺寸 " + " / ".join(str(s) for s in sizes) + " px" if sizes else "尺寸未知"),
         ]
         if th.get("missing"):
             bits.append(f"缺 {len(th['missing'])} 个角色")
-        if active:
-            bits.append("● 使用中")
-        self.theme_meta.setText("   ·   ".join(bits))
+        self.theme_meta.setText("  ·  ".join(bits))
         pdir = self.themes_root_path(tid) / "preview"
         paths = sorted(str(p) for p in pdir.glob("*.png")) if pdir.exists() else []
         self.preview.set_frames(paths, ms=ms)
@@ -1018,6 +1353,7 @@ class MainWindow(QMainWindow):
         _set_prop(self.badge, "warn", "true" if warn else "false")
         self.size_hint.setText(hint)
         self.scale_bar.set_native((th or {}).get("sizes") or NATIVE_SIZES)
+        self.scale_bar.set_value(px)
 
     def _sync_slider_to_registry(self) -> None:
         px = self.engine.current_size()

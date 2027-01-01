@@ -1,13 +1,17 @@
-# CursorMagic V1.4
+# CursorMagic V1.5
 
 自用的 Windows 11 鼠标指针工具箱：**真实像素放大 / 缩小**、**指针主题包管理**、**快捷键切换主题**、**全局快捷键一键隐藏指针**。  
-单进程 · 免管理员 · 空闲零轮询 · 比安奇绿极简界面。  
+单进程 · 免管理员 · 空闲零轮询 · 比安奇绿极简界面（V1.5 全新双栏工作台设计，说明见 [docs/DESIGN.md](docs/DESIGN.md)）。  
 仓库：<https://github.com/Roguetoos/CursorMagic>
 
 ![界面截图](docs/screenshot.png)
 
 ## 功能
 
+- **界面（V1.5 重新设计）**
+  - 双栏工作台：左栏「指针大小 + 一键隐藏」主操作，右栏「主题库」预览、应用与快捷轮换；比安奇绿 Celeste Atelier 设计系统（`docs/DESIGN.md`）。
+  - 主题库列表自绘行：复选框（参与快捷切换）+ 图标 + 元信息 + 「使用中」胶囊；支持悬停、选中、键盘焦点与空状态。
+  - 全部原有功能与数据目录保持不变，自动沿用现有主题库、快捷键与开机自启动设置。
 - **自定义指针大小（32–256 px，16 px 一档）**
   - 不再只改注册表 `CursorBaseSize`：主题内嵌原生档位直接无损取图，其余档位用高清原生帧 LANCZOS 重采样，重建只含目标像素的 `.ani` / `.cur`（保留帧数、帧率、热点与动画序列）。
   - 应用时按目标像素通过 `LoadImage + SetSystemCursor` 换入 17 类系统光标，并把方案 / 尺寸同步到注册表；CursorMagic 启动时会按保存尺寸再次换入原生位图（锁屏 / 切换用户后系统若重新加载了指针也能恢复）。应用后状态栏会标注「原生高清 / 高清重采样 / 低清源放大」。
@@ -66,7 +70,8 @@ build.bat
 - `cursormagic/detect.py`：本机主题检测
 - `cursormagic/engine.py`：业务编排（主题库、尺寸生成、应用 / 还原、隐藏）
 - `cursormagic/win32.py`：Win32 封装（热键、`SetSystemCursor`、`SystemParametersInfo`、注册表）
-- `cursormagic/ui.py`：PySide6 界面与托盘
+- `cursormagic/ui.py`：PySide6 界面与托盘（设计 token、自绘列表行、检测对话框）
+- `docs/DESIGN.md`：UI 设计系统与组件规范（配色 / 字号 / 间距 / 状态）
 - `assets/`：图标（由 `make_app_icon` 生成）
 
 ## 说明
